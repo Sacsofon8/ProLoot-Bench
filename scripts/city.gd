@@ -10,6 +10,8 @@ const MANIFEST := "res://assets/manifest.json"
 const ROOT := "res://assets/polyhaven/"
 const HDRI := "twilight_sunset"
 const CELL := 40.0
+## Светильники не должны отбрасывать тень от собственного источника света
+const NO_SHADOW := ["street_lamp_02", "industrial_wall_lamp", "flood_lights"]
 
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
 ## [текстура, метров на повтор, множитель шероховатости]
@@ -144,6 +146,9 @@ func _build_props(density: float) -> void:
 				continue
 			var n := ps.instantiate() as Node3D
 			n.transform = xform(arr[i], arr[i + 1], arr[i + 2], arr[i + 3])
+			if id in NO_SHADOW:
+				for g in n.find_children("*", "GeometryInstance3D", true, false):
+					(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(n)
 			stats.props += 1
 
