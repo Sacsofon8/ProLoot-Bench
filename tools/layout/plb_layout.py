@@ -245,20 +245,32 @@ def city(seed=7):
                 if kit == "factory" and rng.random() < 0.6:
                     yard_clutter(L, rng, x + w * MOD + 1.5, side * (front + 1.5), 1.4)
                 x += w * MOD + rng.choice((0.0, 0.0, 3.0, 6.0))
-            # второй ряд: силуэт повыше за первым
-            x = bx0 + rng.uniform(0, 6)
-            while True:
-                w = rng.randint(5, 9)
-                if x + w * MOD > bx1:
-                    break
-                d = rng.randint(4, 6)
-                floors = rng.randint(6, 10)
-                y = side * (front + 24.0)
-                if side > 0:
-                    building(L, "apartments", x, y, 0, w, d, floors, rng)
-                else:
-                    building(L, "apartments", x + w * MOD, y, 180, w, d, floors, rng)
-                x += w * MOD + rng.uniform(3, 9)
+            # задние ряды: силуэт выше и плотнее, чтобы за городом не было видно горизонта панорамы
+            for row, (y_off, fl) in enumerate(((24.0, (6, 10)), (48.0, (7, 12)), (72.0, (8, 14)), (96.0, (9, 16)))):
+                x = bx0 + rng.uniform(0, 4)
+                while True:
+                    w = rng.randint(5, 9)
+                    if x + w * MOD > bx1:
+                        break
+                    d = rng.randint(4, 6)
+                    floors = rng.randint(*fl)
+                    kit = "apartments" if rng.random() < 0.7 else "factory"
+                    y = side * (front + y_off)
+                    if side > 0:
+                        building(L, kit, x, y, 0, w, d, floors, rng)
+                    else:
+                        building(L, kit, x + w * MOD, y, 180, w, d, floors, rng)
+                    x += w * MOD + rng.uniform(2, 6)
+    # кольцо высоких домов по краям города с востока и запада
+    for side_x in (-1, 1):
+        for row in range(3):
+            y = -120.0
+            while y < 120.0:
+                w = rng.randint(5, 8)
+                floors = rng.randint(10, 18)
+                ox = side_x * (x_max + 12 + row * 24)
+                building(L, "apartments", ox, y, 90 if side_x > 0 else -90, w, 5, floors, rng)
+                y += w * MOD + rng.uniform(3, 8)
     # стройплощадка у перекрёстка: ограждения и прожекторы
     for i in range(6):
         L.prop("concrete_road_barrier", 20 + i * 1.6, -half_road + 0.6, 0.0, 0)
@@ -266,9 +278,9 @@ def city(seed=7):
     L.light(30, -half_road - 1.0, 2.2, (0.85, 0.92, 1.0), 10.0, 22.0, True)
     # маршрут камеры: проезд по главной улице, поворот на перекрёстке и подъём
     pts = [(-120, -1.5, 1.8, -90, 0, 2), (-90, 1.5, 2.2, -60, 2, 3), (-60, -2.0, 2.5, -30, -1, 4),
-           (-30, 2.0, 3.5, 0, 3, 6), (-8, 0.0, 6.0, 0, 30, 10), (0, 20, 9.0, 0, 60, 14),
-           (4, 50, 14.0, 30, 70, 20), (30, 60, 30.0, 70, 0, 8), (70, 30, 22.0, 100, -4, 4),
-           (100, 6, 6.0, 128, 0, 3), (126, -2, 3.0, 150, 0, 2)]
+           (-30, 2.0, 3.5, 0, 3, 6), (-6, 0.0, 6.0, 0, 30, 10), (0, 24, 10.0, 0, 60, 16),
+           (1, 58, 20.0, 20, 70, 24), (20, 80, 56.0, 60, 40, 14), (60, 50, 50.0, 90, 0, 8),
+           (96, 0, 10.0, 120, 0, 3), (124, -2, 3.0, 150, 0, 2)]
     L.camera = [list(map(float, p)) for p in pts]
     return L
 

@@ -8,7 +8,7 @@ extends Node3D
 const LAYOUT := "res://assets/layout.json"
 const MANIFEST := "res://assets/manifest.json"
 const ROOT := "res://assets/polyhaven/"
-const HDRI := "modern_evening_street"
+const HDRI := "twilight_sunset"
 const CELL := 40.0
 
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
