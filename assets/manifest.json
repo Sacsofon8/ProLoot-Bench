@@ -1,0 +1,25 @@
+{
+  "source": "https://polyhaven.com (CC0)",
+  "models": {
+    "modular_factory_facade": "4k", "modular_urban_apartments_facade": "4k",
+    "modular_fire_escape": "2k", "modular_industrial_pipes_01": "2k", "modular_pipes": "2k",
+    "modular_airduct_circular_01": "2k", "modular_airduct_rectangular_01": "2k", "modular_chainlink_fence": "2k",
+    "modular_electric_cables": "2k", "modular_electricity_poles": "2k", "modular_metal_gutter": "2k",
+    "rollershutter_door": "2k", "rollershutter_window_01": "2k", "street_lamp_01": "2k", "street_lamp_02": "2k",
+    "concrete_road_barrier": "2k", "fire_hydrant": "2k", "water_manhole_cover": "2k", "metal_trash_can": "2k",
+    "trashbag": "2k", "utility_box_01": "2k", "power_box_01": "2k", "exterior_aircon_unit": "2k",
+    "security_light": "2k", "flood_lights": "2k", "overhead_crane": "2k", "wooden_crate_01": "2k",
+    "plastic_crate_01": "2k", "barrel_03": "2k", "Barrel_01": "2k", "propane_tank": "2k", "portable_generator": "2k",
+    "covered_car": "2k", "old_tyre": "2k", "cardboard_box_01": "2k", "industrial_wall_lamp": "2k",
+    "korean_public_payphone_01": "2k", "metal_jerrycan": "2k", "industrial_pastic_container": "2k",
+    "worn_metal_rack": "2k", "security_camera_01": "2k", "modular_street_seating": "2k"
+  },
+  "textures": {
+    "worn_asphalt": "4k", "asphalt_02": "4k", "road_damaged": "4k", "concrete_pavement": "4k", "factory_brick": "4k",
+    "red_brick": "4k", "rusty_corrugated_iron": "4k", "corrugated_iron_02": "4k", "rusty_metal_02": "4k",
+    "concrete_wall_006": "4k", "painted_metal_shutter": "4k", "metal_grate_rusty": "4k", "dirty_concrete": "4k",
+    "gravel_concrete": "4k", "box_profile_metal_sheet": "4k", "rough_concrete": "4k"
+  },
+  "texture_maps": { "Diffuse": "jpg", "nor_gl": "png", "Rough": "jpg", "AO": "jpg", "arm": "jpg", "Metal": "jpg", "Displacement": "png" },
+  "hdris": { "modern_evening_street": "4k", "twilight_sunset": "4k" }
+}

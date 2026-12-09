@@ -1,0 +1,320 @@
+extends Node3D
+## ProLoot Bench: пролёт камеры по вечернему промышленному городу и замер кадров.
+##
+## Запуск: ProLootBench.exe [--rendering-driver vulkan|d3d12|metal] -- [параметры]
+##   --preset medium|high|ultra|4k|8k   качество и разрешение отрисовки
+##   --duration 60                      длительность пролёта, с
+##   --frames N                         ровно N кадров (самопроверка), время маршрута по кадрам
+##   --windowed --size 1600x900         окно вместо полного экрана
+##   --out result.json                  куда записать результат
+##   --screenshot shot.png [--shot-at 0.3]  снимок в заданный момент маршрута
+##   --no-overlay                       без панели показателей
+
+const WARMUP_SEC := 2.0
+const Presets := preload("res://scripts/presets.gd")
+const City := preload("res://scripts/city.gd")
+
+var opts := {
+	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
+	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true,
+}
+var preset: Dictionary
+var cam: Camera3D
+var city: Node3D
+var overlay: Label
+var path: PackedVector3Array
+
+var start_us := 0
+var last_us := 0
+var frame := 0
+var times := PackedFloat64Array()        # время кадров после прогрева, мс
+var graph := PackedFloat64Array()        # средний FPS по полусекундам
+var graph_acc := 0.0
+var graph_n := 0
+var graph_t := 0.0
+var shot_done := false
+var finished := false
+var overlay_t := 0.0
+var window_frames := 0
+
+
+func _ready() -> void:
+	_parse_args()
+	preset = Presets.get_preset(opts.preset)
+	_setup_window()
+	city = City.new()
+	add_child(city)
+	city.build(preset)
+	_setup_environment()
+	_setup_sun()
+	cam = Camera3D.new()
+	cam.fov = 62.0
+	cam.near = 0.1
+	cam.far = 2500.0
+	add_child(cam)
+	cam.make_current()
+	path = city.camera_path()
+	if opts.overlay:
+		_setup_overlay()
+	Engine.max_fps = 0
+	start_us = Time.get_ticks_usec()
+	last_us = start_us
+	print("bench: ready, preset=%s driver=%s adapter=%s" % [opts.preset, RenderingServer.get_current_rendering_driver_name(), RenderingServer.get_video_adapter_name()])
+
+
+func _parse_args() -> void:
+	var a := OS.get_cmdline_user_args()
+	var i := 0
+	while i < a.size():
+		var k: String = a[i]
+		var v: String = a[i + 1] if i + 1 < a.size() else ""
+		var used := true
+		match k:
+			"--preset": opts.preset = v
+			"--duration": opts.duration = float(v)
+			"--frames": opts.frames = int(v)
+			"--out": opts.out = v
+			"--screenshot": opts.screenshot = v
+			"--shot-at": opts.shot_at = float(v)
+			"--size":
+				var p := v.split("x")
+				if p.size() == 2:
+					opts.size = Vector2i(int(p[0]), int(p[1]))
+			"--windowed":
+				opts.windowed = true
+				used = false
+			"--no-overlay":
+				opts.overlay = false
+				used = false
+			_:
+				used = false
+		i += 2 if used else 1
+
+
+func _setup_window() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if opts.windowed:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(opts.size)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_HIDDEN)
+	# Отрисовка в разрешении пресета независимо от размера окна (как в Superposition):
+	# 4K на мониторе 1080p — это масштаб 3D 2.0
+	var vp := get_viewport()
+	var win_h: int = DisplayServer.window_get_size().y if not opts.windowed else opts.size.y
+	var target_h: int = preset.render_height
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = clampf(float(target_h) / maxf(1.0, float(win_h)), 0.25, 2.0)
+	vp.msaa_3d = preset.msaa
+	vp.use_taa = preset.taa
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.mesh_lod_threshold = preset.lod_threshold
+	RenderingServer.directional_shadow_atlas_set_size(preset.shadow_size, true)
+	vp.positional_shadow_atlas_size = preset.shadow_size / 2
+
+
+func _setup_environment() -> void:
+	var env := Environment.new()
+	var hdri: Texture2D = city.load_hdri()
+	var sky := Sky.new()
+	if hdri != null:
+		var m := PanoramaSkyMaterial.new()
+		m.panorama = hdri
+		m.energy_multiplier = 0.9
+		sky.sky_material = m
+	else:
+		var p := ProceduralSkyMaterial.new()
+		p.sky_top_color = Color(0.16, 0.20, 0.34)
+		p.sky_horizon_color = Color(0.95, 0.55, 0.32)
+		p.ground_horizon_color = Color(0.35, 0.25, 0.22)
+		p.ground_bottom_color = Color(0.05, 0.05, 0.06)
+		sky.sky_material = p
+	sky.radiance_size = Sky.RADIANCE_SIZE_512
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.ambient_light_energy = 0.6
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.1
+	env.glow_enabled = true
+	env.glow_intensity = 0.6
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 1.2
+	env.ssao_enabled = preset.ssao
+	env.ssao_radius = 1.5
+	env.ssao_intensity = 2.0
+	env.ssil_enabled = preset.ssil
+	env.ssr_enabled = preset.ssr
+	env.ssr_max_steps = 96
+	env.sdfgi_enabled = preset.sdfgi
+	env.sdfgi_cascades = 6
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_energy = 1.0
+	env.volumetric_fog_enabled = preset.volumetric_fog
+	env.volumetric_fog_density = 0.012
+	env.volumetric_fog_albedo = Color(0.85, 0.82, 0.8)
+	env.volumetric_fog_length = 220.0
+	env.volumetric_fog_anisotropy = 0.55
+	env.volumetric_fog_ambient_inject = 0.3
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.55, 0.45, 0.45)
+	env.fog_density = 0.0015
+	env.fog_sky_affect = 0.25
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.05
+	env.adjustment_contrast = 1.05
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+
+func _setup_sun() -> void:
+	# Низкое солнце в сумерках: длинные тени и тёплый контровой свет
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-7.0, 128.0, 0.0)
+	sun.light_color = Color(1.0, 0.62, 0.38)
+	sun.light_energy = 1.6
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 420.0
+	sun.light_volumetric_fog_energy = 1.4
+	sun.shadow_blur = 1.2
+	add_child(sun)
+
+
+func _setup_overlay() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.05, 0.07, 0.75)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(14)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.position = Vector2(16, 16)
+	overlay = Label.new()
+	overlay.add_theme_font_size_override("font_size", 15)
+	overlay.add_theme_color_override("font_color", Color(0.93, 0.93, 0.93))
+	panel.add_child(overlay)
+	layer.add_child(panel)
+
+
+func _process(_delta: float) -> void:
+	if finished:
+		return
+	var now := Time.get_ticks_usec()
+	var dt_ms := (now - last_us) / 1000.0
+	last_us = now
+	var elapsed := (now - start_us) / 1e6
+
+	# Время маршрута: по кадрам (самопроверка) или по часам
+	var t: float
+	if opts.frames > 0:
+		t = float(frame) / maxf(1.0, float(opts.frames - 1))
+	else:
+		t = clampf((elapsed - WARMUP_SEC) / opts.duration, 0.0, 1.0)
+	_place_camera(t)
+
+	var measuring: bool = opts.frames > 0 or elapsed >= WARMUP_SEC
+	if measuring and frame > 0:
+		times.append(dt_ms)
+		graph_acc += dt_ms
+		graph_n += 1
+		graph_t += dt_ms / 1000.0
+		if graph_t >= 0.5:
+			graph.append(1000.0 * graph_n / graph_acc)
+			graph_acc = 0.0
+			graph_n = 0
+			graph_t = 0.0
+	frame += 1
+	window_frames += 1
+
+	if overlay != null and elapsed - overlay_t >= 0.25:
+		var fps := window_frames / maxf(0.001, elapsed - overlay_t)
+		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1073741824.0
+		overlay.text = "ProLoot Bench · %s\n%.0f FPS   %.1f мс\n%s\nВидеопамять: %.1f ГБ\nОбъектов в кадре: %d" % [
+			RenderingServer.get_current_rendering_driver_name(), fps, 1000.0 / maxf(fps, 0.001),
+			RenderingServer.get_video_adapter_name(), vram,
+			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)]
+		overlay_t = elapsed
+		window_frames = 0
+
+	if opts.screenshot != "" and not shot_done and t >= opts.shot_at:
+		shot_done = true
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(opts.screenshot)
+
+	var done: bool = (opts.frames > 0 and frame >= opts.frames) or (opts.frames == 0 and t >= 1.0)
+	if done or Input.is_key_pressed(KEY_ESCAPE):
+		finished = true
+		_finish(not done)
+
+
+func _place_camera(t: float) -> void:
+	var p := _sample(t)
+	var ahead := _sample(minf(1.0, t + 0.01))
+	if ahead.distance_squared_to(p) < 1e-4:
+		ahead = p + (p - _sample(maxf(0.0, t - 0.01)))
+	cam.global_position = p
+	cam.look_at(ahead + Vector3(0, -0.6, 0), Vector3.UP)
+
+
+func _sample(t: float) -> Vector3:
+	# Сплайн Катмулла — Рома по опорным точкам маршрута
+	var n := path.size()
+	var f := clampf(t, 0.0, 1.0) * (n - 1)
+	var i := mini(int(f), n - 2)
+	var u := f - i
+	var p0 := path[maxi(i - 1, 0)]
+	var p1 := path[i]
+	var p2 := path[i + 1]
+	var p3 := path[mini(i + 2, n - 1)]
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)
+
+
+func _finish(aborted: bool) -> void:
+	var r := {
+		"app": "ProLoot Bench", "version": ProjectSettings.get_setting("application/config/version", "0.1.0"),
+		"api": RenderingServer.get_current_rendering_driver_name(), "adapter": RenderingServer.get_video_adapter_name(),
+		"vendor": RenderingServer.get_video_adapter_vendor(), "preset": opts.preset,
+		"render_height": preset.render_height, "aborted": aborted, "frames": times.size(),
+		"vram_used_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+	}
+	if times.size() > 0:
+		var total := 0.0
+		for x in times:
+			total += x
+		var sorted_t := times.duplicate()
+		sorted_t.sort()
+		var n := sorted_t.size()
+		r["fps_avg"] = snappedf(1000.0 * n / total, 0.01)
+		r["fps_1low"] = snappedf(_low(sorted_t, 0.01), 0.01)
+		r["fps_01low"] = snappedf(_low(sorted_t, 0.001), 0.01)
+		r["frame_ms_median"] = snappedf(sorted_t[n / 2], 0.001)
+		r["fps_min"] = snappedf(1000.0 / sorted_t[n - 1], 0.01)
+		r["fps_max"] = snappedf(1000.0 / sorted_t[0], 0.01)
+		r["score"] = int(round(r["fps_avg"] * 100.0))
+		r["fps_graph"] = Array(graph)
+	var text := JSON.stringify(r, "  ")
+	print(text)
+	if opts.out != "":
+		var f := FileAccess.open(opts.out, FileAccess.WRITE)
+		if f != null:
+			f.store_string(text)
+			f.close()
+	get_tree().quit(0 if not aborted else 2)
+
+
+func _low(sorted_t: PackedFloat64Array, share: float) -> float:
+	# Средний FPS по самой медленной доле кадров
+	var n := sorted_t.size()
+	var k := maxi(1, int(n * share))
+	var s := 0.0
+	for i in range(n - k, n):
+		s += sorted_t[i]
+	return 1000.0 * k / s

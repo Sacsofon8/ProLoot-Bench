@@ -1,0 +1,6 @@
+.godot/
+build/
+*.import.tmp
+/assets_src/
+# Ассеты CC0 не храним в git: их скачивает tools/fetch_assets.py (см. assets/manifest.json)
+/assets/polyhaven/
