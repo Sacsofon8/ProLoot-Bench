@@ -9,7 +9,8 @@ import plb_kit
 
 BOX_COLORS = {
     "asphalt": (0.05, 0.05, 0.055, 0.85), "sidewalk": (0.32, 0.31, 0.3, 0.8), "ground": (0.12, 0.11, 0.1, 0.9),
-    "roof": (0.15, 0.15, 0.16, 0.7), "interior": (0.05, 0.05, 0.05, 0.9),
+    "roof": (0.15, 0.15, 0.16, 0.7), "interior": (0.03, 0.03, 0.03, 0.9), "cobble": (0.09, 0.085, 0.08, 0.35),
+    "curb": (0.35, 0.34, 0.33, 0.8), "yard": (0.16, 0.15, 0.13, 0.95),
 }
 
 
@@ -79,6 +80,32 @@ def build(layout, scene):
         ld.shadow_soft_size = 0.15
         o = bpy.data.objects.new("lamp", ld)
         o.location = l[0:3]
+        root.objects.link(o)
+    for c in layout.get("chimneys", []):
+        x, y, r0, r1, h = c
+        me = bpy.data.meshes.new("chimney")
+        n = 24
+        v = [(x + r0 * math.cos(2 * math.pi * i / n), y + r0 * math.sin(2 * math.pi * i / n), 0) for i in range(n)]
+        v += [(x + r1 * math.cos(2 * math.pi * i / n), y + r1 * math.sin(2 * math.pi * i / n), h) for i in range(n)]
+        f = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        me.from_pydata(v, [], f)
+        me.materials.append(_mat("chimney", (0.35, 0.14, 0.09, 0.85)))
+        o = bpy.data.objects.new("chimney", me)
+        root.objects.link(o)
+    for c in layout.get("cables", []):
+        cu = bpy.data.curves.new("cable", "CURVE")
+        cu.dimensions = "3D"
+        cu.bevel_depth = 0.012
+        sp = cu.splines.new("POLY")
+        a, b, sag = c[0:3], c[3:6], c[6]
+        sp.points.add(15)
+        for i in range(16):
+            t = i / 15
+            p = [a[k] + (b[k] - a[k]) * t for k in range(3)]
+            p[2] -= sag * 4 * t * (1 - t)
+            sp.points[i].co = (*p, 1)
+        o = bpy.data.objects.new("cable", cu)
+        o.data.materials.append(_mat("cable", (0.02, 0.02, 0.02, 0.6)))
         root.objects.link(o)
     return {"objects": len(root.objects), "missing": missing[:20]}
 

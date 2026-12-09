@@ -46,11 +46,12 @@
   },
   "textures": {
     "worn_asphalt": "4k",
-    "road_damaged": "4k",
     "concrete_pavement": "4k",
     "gravel_concrete": "4k",
     "dirty_concrete": "4k",
-    "rough_concrete": "4k"
+    "rough_concrete": "4k",
+    "cobblestone_floor_08": "4k",
+    "red_brick": "4k"
   },
   "texture_maps": {
     "Diffuse": "jpg",
