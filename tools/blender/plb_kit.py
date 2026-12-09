@@ -73,7 +73,13 @@ def building(kit, target, ox, oy, oz, rot, w, d, floors, style, rng):
         (0, lambda k: (MOD * k, 0.0), w), (180, lambda k: (MOD * k, D), w),
         (90, lambda k: (W, MOD * k), d), (-90, lambda k: (0.0, MOD * k), d),
     ]
-    corners = [((W, 0.0), 0), ((0.0, 0.0), -90), ((0.0, D), 180), ((W, D), 90)]
+    # Угловая деталь: вершина угла лежит в локальной точке (−3, 0), фасад идёт по +X, возврат по +Y.
+    # corners: (вершина угла, поворот); деталь ставится в V − R·(−3, 0), угловой пилон — в саму вершину.
+    corners = [((0.0, 0.0), 0), ((W, 0.0), 90), ((W, D), 180), ((0.0, D), -90)]
+
+    def corner_origin(v, r):
+        a = math.radians(r)
+        return v[0] + 3.0 * math.cos(a), v[1] + 3.0 * math.sin(a)
 
     def put(piece, x, y, z, r):
         return place(kit, piece, target, x, y, z, r, root)
@@ -92,12 +98,13 @@ def building(kit, target, ox, oy, oz, rot, w, d, floors, style, rng):
                 put(wall.replace("wall_", "", 1), x, y, z, r)          # окно или дверь в проёме
                 if f == 0:
                     put("dado_" + wall[5:] if wall.startswith("wall_door") else "dado_standard_standard_01", x, y, z, r)
-        for (x, y), r in corners:
+        for v, r in corners:
+            x, y = corner_origin(v, r)
             put("wall_standard_corner_large_01", x, y, z, r)
-            put("wall_pier_corner_01", x, y, z, r)
+            put("wall_pier_corner_01", v[0], v[1], z, r)
             if f == 0:
                 put("dado_standard_corner_large_01", x, y, z, r)
-                put("dado_pier_corner_01", x, y, z, r)
+                put("dado_pier_corner_01", v[0], v[1], z, r)
         for r, pos, n in joints:
             for k in range(1, n):
                 x, y = pos(k)
@@ -112,9 +119,10 @@ def building(kit, target, ox, oy, oz, rot, w, d, floors, style, rng):
             for k in range(2, n):
                 x, y = pos(k)
                 put(f"{course}_standard_standard_01", x, y, zc, r)
-        for (x, y), r in corners:
+        for v, r in corners:
+            x, y = corner_origin(v, r)
             put(f"{course}_standard_corner_large_01", x, y, zc, r)
-            put(f"{course}_pier_corner_01", x, y, zc, r)
+            put(f"{course}_pier_corner_01", v[0], v[1], zc, r)
         for r, pos, n in joints:
             for k in range(1, n):
                 x, y = pos(k)
