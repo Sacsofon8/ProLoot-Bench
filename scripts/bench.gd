@@ -23,6 +23,7 @@ var cam: Camera3D
 var city: Node3D
 var overlay: Label
 var path: PackedVector3Array
+var look: PackedVector3Array
 
 var start_us := 0
 var last_us := 0
@@ -54,6 +55,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	path = city.camera_path()
+	look = city.camera_targets()
 	if opts.overlay:
 		_setup_overlay()
 	Engine.max_fps = 0
@@ -254,24 +256,27 @@ func _process(_delta: float) -> void:
 
 
 func _place_camera(t: float) -> void:
-	var p := _sample(t)
-	var ahead := _sample(minf(1.0, t + 0.01))
-	if ahead.distance_squared_to(p) < 1e-4:
-		ahead = p + (p - _sample(maxf(0.0, t - 0.01)))
+	var p := _sample(path, t)
+	var target: Vector3
+	if look.size() == path.size():
+		target = _sample(look, t)
+	else:
+		target = _sample(path, minf(1.0, t + 0.01)) + Vector3(0, -0.6, 0)
 	cam.global_position = p
-	cam.look_at(ahead + Vector3(0, -0.6, 0), Vector3.UP)
+	if target.distance_squared_to(p) > 1e-4:
+		cam.look_at(target, Vector3.UP)
 
 
-func _sample(t: float) -> Vector3:
-	# Сплайн Катмулла — Рома по опорным точкам маршрута
-	var n := path.size()
+func _sample(pts: PackedVector3Array, t: float) -> Vector3:
+	# Сплайн Катмулла — Рома по опорным точкам
+	var n := pts.size()
 	var f := clampf(t, 0.0, 1.0) * (n - 1)
 	var i := mini(int(f), n - 2)
 	var u := f - i
-	var p0 := path[maxi(i - 1, 0)]
-	var p1 := path[i]
-	var p2 := path[i + 1]
-	var p3 := path[mini(i + 2, n - 1)]
+	var p0 := pts[maxi(i - 1, 0)]
+	var p1 := pts[i]
+	var p2 := pts[i + 1]
+	var p3 := pts[mini(i + 2, n - 1)]
 	var u2 := u * u
 	var u3 := u2 * u
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)

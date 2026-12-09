@@ -32,3 +32,18 @@ global_illumination/sdfgi/probe_ray_count=2
 environment/volumetric_fog/volume_size=128
 environment/volumetric_fog/volume_depth=128
 anti_aliasing/quality/use_taa=true
+
+[importer_defaults]
+
+texture={
+"compress/mode": 2,
+"compress/high_quality": false,
+"compress/normal_map": 0,
+"mipmaps/generate": true,
+"detect_3d/compress_to": 0
+}
+scene={
+"meshes/generate_lods": true,
+"meshes/create_shadow_meshes": true,
+"meshes/light_baking": 0
+}

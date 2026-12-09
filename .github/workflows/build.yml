@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT: "4.7"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Cache Poly Haven assets
+        uses: actions/cache@v4
+        with:
+          path: assets/polyhaven
+          key: polyhaven-${{ hashFiles('assets/manifest.json') }}
+          restore-keys: polyhaven-
+
+      - name: Fetch assets (CC0, polyhaven.com)
+        run: python3 tools/fetch_assets.py && du -sh assets/polyhaven/*
+
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT }}-stable
+
+      - name: Download Godot and export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot && cd ~/godot
+          base=https://github.com/godotengine/godot/releases/download/${GODOT}-stable
+          curl -sSL -o g.zip $base/Godot_v${GODOT}-stable_linux.x86_64.zip && unzip -q g.zip && rm g.zip
+          curl -sSL -o t.tpz $base/Godot_v${GODOT}-stable_export_templates.tpz && unzip -q t.tpz && rm t.tpz
+          ls ~/godot ~/godot/templates | head -40
+
+      - name: Install templates
+        run: |
+          dst=~/.local/share/godot/export_templates/${GODOT}.stable
+          mkdir -p "$dst" && cp -r ~/godot/templates/* "$dst"/
+          ln -sf ~/godot/Godot_v${GODOT}-stable_linux.x86_64 /usr/local/bin/godot 2>/dev/null || sudo ln -sf ~/godot/Godot_v${GODOT}-stable_linux.x86_64 /usr/local/bin/godot
+
+      - name: Cache import
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: import-${{ env.GODOT }}-${{ hashFiles('assets/manifest.json', 'project.godot') }}-${{ github.sha }}
+          restore-keys: import-${{ env.GODOT }}-${{ hashFiles('assets/manifest.json', 'project.godot') }}-
+
+      - name: Import
+        run: |
+          time godot --headless --path . --import 2>&1 | grep -v -E "^\s*$|\[ *[0-9]+% \]" | tail -40
+          du -sh .godot/imported
+
+      - name: Export
+        run: |
+          mkdir -p build/windows build/linux build/macos
+          godot --headless --path . --export-release "Windows" build/windows/ProLootBench.exe 2>&1 | tail -5
+          godot --headless --path . --export-release "Linux" build/linux/ProLootBench.x86_64 2>&1 | tail -5
+          godot --headless --path . --export-release "macOS" build/macos/ProLootBench.zip 2>&1 | tail -5
+          ls -la build/*
+
+      - name: Smoke test (lavapipe)
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers xvfb > /dev/null
+          chmod +x build/linux/ProLootBench.x86_64
+          timeout 900 xvfb-run -s "-screen 0 1280x720x24" build/linux/ProLootBench.x86_64 \
+            --rendering-driver vulkan -- --preset medium --duration 40 --windowed --size 1280x720 \
+            --screenshot $PWD/shot.png --shot-at 0.15 --out $PWD/result.json 2>&1 | grep -v -E "^\s*$" | tail -30
+          cat result.json || true
+
+      - name: Package
+        run: |
+          cd build
+          (cd windows && zip -q -r ../ProLootBench-windows.zip .)
+          (cd linux && zip -q -r ../ProLootBench-linux.zip .)
+          cp macos/ProLootBench.zip ProLootBench-macos.zip
+          ls -la *.zip
+
+      - name: Publish dev prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev -y --cleanup-tag 2>/dev/null || true
+          files="build/ProLootBench-windows.zip build/ProLootBench-linux.zip build/ProLootBench-macos.zip"
+          [ -f shot.png ] && files="$files shot.png"
+          [ -f result.json ] && files="$files result.json"
+          gh release create dev $files --prerelease --title "ProLoot Bench dev" \
+            --notes "Сборка с ${GITHUB_SHA::7}. Godot ${GODOT}; ассеты Poly Haven (CC0)." --target "$GITHUB_SHA"

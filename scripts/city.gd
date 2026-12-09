@@ -1,0 +1,252 @@
+extends Node3D
+## Город для бенчмарка: собирается при запуске из assets/layout.json и ассетов Poly Haven.
+##
+## Раскладка пишется в координатах Blender (Z вверх) — здесь переводим в Godot: (x, y, z) → (x, z, −y).
+## Детали фасадов рисуются через MultiMesh, разбитый на ячейки CELL × CELL метров,
+## чтобы отсечение по пирамиде видимости работало по кварталам, а не по всему городу сразу.
+
+const LAYOUT := "res://assets/layout.json"
+const MANIFEST := "res://assets/manifest.json"
+const ROOT := "res://assets/polyhaven/"
+const HDRI := "modern_evening_street"
+const CELL := 40.0
+
+## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
+const BOX_MATERIALS := {
+	"asphalt": ["worn_asphalt", 6.0], "sidewalk": ["concrete_pavement", 3.0], "ground": ["gravel_concrete", 8.0],
+	"roof": ["rough_concrete", 6.0], "interior": ["", 1.0],
+}
+
+var layout: Dictionary = {}
+var manifest: Dictionary = {}
+var stats := {"pieces": 0, "multimeshes": 0, "props": 0, "lights": 0, "missing": []}
+var _materials := {}
+
+
+func _read_json(path: String) -> Dictionary:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		push_error("city: нет файла %s" % path)
+		return {}
+	var d = JSON.parse_string(f.get_as_text())
+	return d if d is Dictionary else {}
+
+
+static func to_godot(x: float, y: float, z: float) -> Vector3:
+	return Vector3(x, z, -y)
+
+
+static func xform(x: float, y: float, z: float, deg: float) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(deg)), to_godot(x, y, z))
+
+
+func _model_path(id: String) -> String:
+	# Имя файла содержит разрешение (id_2k.gltf); в экспортированной сборке
+	# ResourceLoader.list_directory учитывает переназначения импорта
+	var dir := ROOT + "models/%s/" % id
+	for f in ResourceLoader.list_directory(dir):
+		if f.ends_with(".gltf"):
+			return dir + f
+	return dir + "%s.gltf" % id
+
+
+func _load_scene(id: String) -> PackedScene:
+	var p := _model_path(id)
+	if not ResourceLoader.exists(p):
+		stats.missing.append(id)
+		return null
+	return load(p) as PackedScene
+
+
+## Все MeshInstance3D набора: имя узла → сетка
+func _kit_meshes(id: String) -> Dictionary:
+	var out := {}
+	var ps := _load_scene(id)
+	if ps == null:
+		return out
+	var inst := ps.instantiate()
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and n.mesh != null:
+			out[String(n.name)] = n.mesh
+		stack.append_array(n.get_children())
+	inst.free()
+	return out
+
+
+func build(preset: Dictionary) -> void:
+	layout = _read_json(LAYOUT)
+	manifest = _read_json(MANIFEST)
+	if layout.is_empty():
+		_fallback_ground()
+		return
+	_build_pieces()
+	_build_props(preset.get("density", 1.0))
+	_build_boxes()
+	_build_lights(preset.get("lights", 120), preset.get("light_shadows", 8))
+	print("city: деталей %d в %d мультимешах, предметов %d, света %d, нет ассетов: %d %s" % [
+		stats.pieces, stats.multimeshes, stats.props, stats.lights, stats.missing.size(), stats.missing.slice(0, 8)])
+
+
+func _build_pieces() -> void:
+	var kits: Dictionary = layout.get("kits", {})
+	var meshes := {}
+	for k in kits:
+		meshes[k] = _kit_meshes(kits[k])
+	var pieces: Dictionary = layout.get("pieces", {})
+	for key: String in pieces:
+		var parts := key.split("/", true, 1)
+		var mesh: Mesh = meshes.get(parts[0], {}).get(parts[1])
+		if mesh == null:
+			stats.missing.append(key)
+			continue
+		var arr: Array = pieces[key]
+		var cells := {}
+		for i in range(0, arr.size(), 4):
+			var c := Vector2i(floori(arr[i] / CELL), floori(arr[i + 1] / CELL))
+			if not cells.has(c):
+				cells[c] = []
+			cells[c].append(i)
+		for c in cells:
+			var idx: Array = cells[c]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = idx.size()
+			for j in idx.size():
+				var i: int = idx[j]
+				mm.set_instance_transform(j, xform(arr[i], arr[i + 1], arr[i + 2], arr[i + 3]))
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.name = "%s_%d_%d" % [parts[1], c.x, c.y]
+			add_child(mmi)
+			stats.multimeshes += 1
+		stats.pieces += arr.size() / 4
+
+
+func _build_props(density: float) -> void:
+	var props: Dictionary = layout.get("props", {})
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for id: String in props:
+		var ps := _load_scene(id)
+		if ps == null:
+			continue
+		var arr: Array = props[id]
+		for i in range(0, arr.size(), 4):
+			if density < 1.0 and rng.randf() > density and id != "street_lamp_01":
+				continue
+			var n := ps.instantiate() as Node3D
+			n.transform = xform(arr[i], arr[i + 1], arr[i + 2], arr[i + 3])
+			add_child(n)
+			stats.props += 1
+
+
+func _texture(id: String, kind: String) -> Texture2D:
+	var res: String = manifest.get("textures", {}).get(id, "4k")
+	for ext in ["jpg", "png"]:
+		var p := ROOT + "textures/%s/%s_%s_%s.%s" % [id, id, kind, res, ext]
+		if ResourceLoader.exists(p):
+			return load(p) as Texture2D
+	return null
+
+
+func _box_material(name: String) -> Material:
+	if _materials.has(name):
+		return _materials[name]
+	var m := StandardMaterial3D.new()
+	var spec: Array = BOX_MATERIALS.get(name, ["", 1.0])
+	var tex_id: String = spec[0]
+	m.albedo_color = Color(0.04, 0.04, 0.045) if name == "interior" else Color(0.5, 0.5, 0.5)
+	if tex_id != "":
+		var albedo := _texture(tex_id, "diff")
+		if albedo != null:
+			m.albedo_color = Color.WHITE
+			m.albedo_texture = albedo
+		var nrm := _texture(tex_id, "nor_gl")
+		if nrm != null:
+			m.normal_enabled = true
+			m.normal_texture = nrm
+		var arm := _texture(tex_id, "arm")
+		if arm != null:
+			m.ao_enabled = true
+			m.ao_texture = arm
+			m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			m.roughness_texture = arm
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+			m.metallic_texture = arm
+			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+			m.metallic = 1.0
+		else:
+			m.roughness = 0.9
+		m.uv1_triplanar = true
+		m.uv1_world_triplanar = true
+		m.uv1_scale = Vector3.ONE / float(spec[1])
+	_materials[name] = m
+	return m
+
+
+func _build_boxes() -> void:
+	for b: Dictionary in layout.get("boxes", []):
+		var mn: Array = b["min"]
+		var mx: Array = b["max"]
+		var a := to_godot(mn[0], mn[1], mn[2])
+		var c := to_godot(mx[0], mx[1], mx[2])
+		var lo := Vector3(minf(a.x, c.x), minf(a.y, c.y), minf(a.z, c.z))
+		var hi := Vector3(maxf(a.x, c.x), maxf(a.y, c.y), maxf(a.z, c.z))
+		var mesh := BoxMesh.new()
+		mesh.size = hi - lo
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = _box_material(b["mat"])
+		mi.position = (lo + hi) * 0.5
+		add_child(mi)
+
+
+func _build_lights(limit: int, shadows: int) -> void:
+	var n := 0
+	for l: Array in layout.get("lights", []):
+		if n >= limit:
+			break
+		var o := OmniLight3D.new()
+		o.position = to_godot(l[0], l[1], l[2])
+		o.light_color = Color(l[3], l[4], l[5])
+		o.light_energy = l[6]
+		o.omni_range = l[7]
+		o.omni_attenuation = 1.2
+		o.shadow_enabled = l[8] == 1 and n < shadows
+		o.light_volumetric_fog_energy = 1.5
+		add_child(o)
+		n += 1
+	stats.lights = n
+
+
+func _fallback_ground() -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(600, 600)
+	mi.mesh = pm
+	add_child(mi)
+
+
+func load_hdri() -> Texture2D:
+	var res: String = manifest.get("hdris", {}).get(HDRI, "4k")
+	var p := ROOT + "hdri/%s_%s.hdr" % [HDRI, res]
+	return load(p) as Texture2D if ResourceLoader.exists(p) else null
+
+
+func camera_path() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for p: Array in layout.get("camera", []):
+		out.append(to_godot(p[0], p[1], p[2]))
+	if out.size() < 2:
+		out = PackedVector3Array([Vector3(-100, 3, 0), Vector3(100, 3, 0)])
+	return out
+
+
+func camera_targets() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for p: Array in layout.get("camera", []):
+		out.append(to_godot(p[3], p[4], p[5]))
+	return out
