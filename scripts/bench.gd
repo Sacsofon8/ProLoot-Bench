@@ -8,6 +8,8 @@ extends Node3D
 ##   --windowed --size 1600x900         окно вместо полного экрана
 ##   --out result.json                  куда записать результат
 ##   --screenshot shot.png [--shot-at 0.3]  снимок в заданный момент маршрута
+##   --at 0.4 --frames 12               камера стоит в точке маршрута, снимок на последнем кадре
+##   --render-height 720                своё разрешение отрисовки вместо пресета
 ##   --no-overlay                       без панели показателей
 
 const WARMUP_SEC := 2.0
@@ -16,7 +18,7 @@ const City := preload("res://scripts/city.gd")
 
 var opts := {
 	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
-	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true,
+	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0,
 }
 var preset: Dictionary
 var cam: Camera3D
@@ -78,6 +80,8 @@ func _parse_args() -> void:
 			"--out": opts.out = v
 			"--screenshot": opts.screenshot = v
 			"--shot-at": opts.shot_at = float(v)
+			"--at": opts.at = float(v)
+			"--render-height": opts.render_height = int(v)
 			"--size":
 				var p := v.split("x")
 				if p.size() == 2:
@@ -105,7 +109,7 @@ func _setup_window() -> void:
 	# 4K на мониторе 1080p — это масштаб 3D 2.0
 	var vp := get_viewport()
 	var win_h: int = DisplayServer.window_get_size().y if not opts.windowed else opts.size.y
-	var target_h: int = preset.render_height
+	var target_h: int = opts.render_height if opts.render_height > 0 else preset.render_height
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = clampf(float(target_h) / maxf(1.0, float(win_h)), 0.25, 2.0)
 	vp.msaa_3d = preset.msaa
@@ -155,14 +159,14 @@ func _setup_environment() -> void:
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_energy = 1.0
 	env.volumetric_fog_enabled = preset.volumetric_fog
-	env.volumetric_fog_density = 0.012
+	env.volumetric_fog_density = 0.0035
 	env.volumetric_fog_albedo = Color(0.85, 0.82, 0.8)
 	env.volumetric_fog_length = 220.0
-	env.volumetric_fog_anisotropy = 0.55
+	env.volumetric_fog_anisotropy = 0.35
 	env.volumetric_fog_ambient_inject = 0.3
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.55, 0.45, 0.45)
-	env.fog_density = 0.0015
+	env.fog_density = 0.0007
 	env.fog_sky_affect = 0.25
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.05
@@ -175,13 +179,13 @@ func _setup_environment() -> void:
 func _setup_sun() -> void:
 	# Низкое солнце в сумерках: длинные тени и тёплый контровой свет
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-7.0, 128.0, 0.0)
+	sun.rotation_degrees = Vector3(-11.0, 205.0, 0.0)
 	sun.light_color = Color(1.0, 0.62, 0.38)
 	sun.light_energy = 1.6
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 420.0
-	sun.light_volumetric_fog_energy = 1.4
+	sun.light_volumetric_fog_energy = 0.5
 	sun.shadow_blur = 1.2
 	add_child(sun)
 
@@ -213,7 +217,9 @@ func _process(_delta: float) -> void:
 
 	# Время маршрута: по кадрам (самопроверка) или по часам
 	var t: float
-	if opts.frames > 0:
+	if opts.at >= 0.0:
+		t = opts.at
+	elif opts.frames > 0:
 		t = float(frame) / maxf(1.0, float(opts.frames - 1))
 	else:
 		t = clampf((elapsed - WARMUP_SEC) / opts.duration, 0.0, 1.0)
@@ -243,7 +249,8 @@ func _process(_delta: float) -> void:
 		overlay_t = elapsed
 		window_frames = 0
 
-	if opts.screenshot != "" and not shot_done and t >= opts.shot_at:
+	var shoot: bool = (frame >= opts.frames - 1) if (opts.at >= 0.0 and opts.frames > 0) else (t >= opts.shot_at)
+	if opts.screenshot != "" and not shot_done and shoot:
 		shot_done = true
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()

@@ -80,10 +80,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers xvfb > /dev/null
           chmod +x build/linux/ProLootBench.x86_64
-          timeout 900 xvfb-run -s "-screen 0 1280x720x24" build/linux/ProLootBench.x86_64 \
-            --rendering-driver vulkan -- --preset medium --duration 40 --windowed --size 1280x720 \
-            --screenshot $PWD/shot.png --shot-at 0.15 --out $PWD/result.json 2>&1 | grep -v -E "^\s*$" | tail -30
-          cat result.json || true
+          for at in 0.04 0.3 0.55; do
+            timeout 600 xvfb-run -a -s "-screen 0 960x540x24" build/linux/ProLootBench.x86_64 \
+              --rendering-driver vulkan -- --preset high --windowed --size 960x540 --render-height 540 \
+              --at $at --frames 10 --screenshot $PWD/shot-$at.png --out $PWD/result.json 2>&1 \
+              | grep -E "city:|bench:|ERROR" | head -8
+          done
+          ls -la shot-*.png || true
 
       - name: Package
         run: |
@@ -99,7 +102,7 @@ jobs:
         run: |
           gh release delete dev -y --cleanup-tag 2>/dev/null || true
           files="build/ProLootBench-windows.zip build/ProLootBench-linux.zip build/ProLootBench-macos.zip"
-          [ -f shot.png ] && files="$files shot.png"
+          for f in shot-*.png; do [ -f "$f" ] && files="$files $f"; done
           [ -f result.json ] && files="$files result.json"
           gh release create dev $files --prerelease --title "ProLoot Bench dev" \
             --notes "Сборка с ${GITHUB_SHA::7}. Godot ${GODOT}; ассеты Poly Haven (CC0)." --target "$GITHUB_SHA"
