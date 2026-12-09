@@ -10,6 +10,7 @@ extends Node3D
 ##   --screenshot shot.png [--shot-at 0.3]  снимок в заданный момент маршрута
 ##   --at 0.4 --frames 12               камера стоит в точке маршрута, снимок на последнем кадре
 ##   --render-height 720                своё разрешение отрисовки вместо пресета
+##   --vram-gb 12                       дополнительно занять видеопамять (ГБ) текстурами, которые читаются в кадре
 ##   --rt                               трассировка лучей (только Vulkan с ray query): RTAO и отражения
 ##   --no-overlay                       без панели показателей
 
@@ -49,7 +50,7 @@ void sky() {
 
 var opts := {
 	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
-	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0, "rt": false,
+	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0, "rt": false, "vram_gb": -1.0,
 }
 var preset: Dictionary
 var cam: Camera3D
@@ -81,6 +82,9 @@ func _ready() -> void:
 	city = City.new()
 	add_child(city)
 	city.build(preset)
+	var vram_gb: float = opts.vram_gb if opts.vram_gb >= 0.0 else float(preset.get("vram_gb", 0.0))
+	if vram_gb > 0.0:
+		print("bench: нагрузка на видеопамять — текстур ", city.apply_vram_load(vram_gb))
 	_setup_environment()
 	_setup_sun()
 	cam = Camera3D.new()
@@ -116,6 +120,7 @@ func _parse_args() -> void:
 			"--screenshot": opts.screenshot = v
 			"--shot-at": opts.shot_at = float(v)
 			"--at": opts.at = float(v)
+			"--vram-gb": opts.vram_gb = float(v)
 			"--render-height": opts.render_height = int(v)
 			"--size":
 				var p := v.split("x")

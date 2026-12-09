@@ -318,3 +318,69 @@ static func _rt_albedo(mat: Material) -> Color:
 			c *= Color(0.4, 0.36, 0.32)
 		return c
 	return Color(0.4, 0.4, 0.4)
+
+
+## Нагрузка на видеопамять: набор больших текстур RGBA16F 4096² с мипами (~170 МБ каждая),
+## которые реально читаются в дополнительном проходе по всем фасадам.
+var vram_textures: Array[Texture2DRD] = []
+var _vram_rids: Array[RID] = []
+
+const OVERLAY_SHADER := """
+shader_type spatial;
+render_mode unshaded, depth_draw_never, shadows_disabled, cull_back;
+uniform sampler2D load_tex : filter_linear_mipmap, repeat_enable;
+void fragment() {
+	vec4 c = texture(load_tex, UV * 3.0 + vec2(TIME * 0.001));
+	if (c.a < 2.0) {
+		discard;
+	}
+	ALBEDO = c.rgb;
+}
+"""
+
+
+func apply_vram_load(gb: float) -> int:
+	if gb <= 0.0:
+		return 0
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null:
+		return 0
+	var count := ceili(gb * 1024.0 / 170.0)
+	RenderingServer.call_on_render_thread(_create_vram_textures.bind(count))
+	RenderingServer.force_sync()
+	var sh := Shader.new()
+	sh.code = OVERLAY_SHADER
+	var mats: Array[ShaderMaterial] = []
+	for t in vram_textures:
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		m.set_shader_parameter("load_tex", t)
+		mats.append(m)
+	if mats.is_empty():
+		return 0
+	var i := 0
+	for n in get_children():
+		if n is MultiMeshInstance3D:
+			n.material_overlay = mats[i % mats.size()]
+			i += 1
+	return vram_textures.size()
+
+
+func _create_vram_textures(count: int) -> void:
+	var rd := RenderingServer.get_rendering_device()
+	for k in count:
+		var f := RDTextureFormat.new()
+		f.width = 4096
+		f.height = 4096
+		f.mipmaps = 13
+		f.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+		f.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT \
+			| RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		var rid := rd.texture_create(f, RDTextureView.new(), [])
+		if not rid.is_valid():
+			break
+		rd.texture_clear(rid, Color(0.5, 0.5, 0.5, 1.0), 0, 13, 0, 1)
+		var t := Texture2DRD.new()
+		t.texture_rd_rid = rid
+		vram_textures.append(t)
+		_vram_rids.append(rid)

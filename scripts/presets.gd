@@ -27,6 +27,11 @@ const ALL := {
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
 		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "lod_threshold": 0.5,
 	},
+	"extreme": {
+		"name": "8K Экстрим · 16 ГБ", "render_height": 4320, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
+		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
+		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "lod_threshold": 0.5, "vram_gb": 12.0,
+	},
 }
 
 
