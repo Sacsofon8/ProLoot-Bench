@@ -10,18 +10,22 @@ extends Node3D
 ##   --screenshot shot.png [--shot-at 0.3]  снимок в заданный момент маршрута
 ##   --at 0.4 --frames 12               камера стоит в точке маршрута, снимок на последнем кадре
 ##   --render-height 720                своё разрешение отрисовки вместо пресета
+##   --rt                               трассировка лучей (только Vulkan с ray query): RTAO и отражения
 ##   --no-overlay                       без панели показателей
 
 const WARMUP_SEC := 2.0
 const Presets := preload("res://scripts/presets.gd")
 const City := preload("res://scripts/city.gd")
+const RTEffect := preload("res://scripts/rt_effect.gd")
 
 var opts := {
 	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
-	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0,
+	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0, "rt": false,
 }
 var preset: Dictionary
 var cam: Camera3D
+var sun: DirectionalLight3D
+var rt: CompositorEffect
 var city: Node3D
 var overlay: Label
 var path: PackedVector3Array
@@ -56,6 +60,8 @@ func _ready() -> void:
 	cam.far = 2500.0
 	add_child(cam)
 	cam.make_current()
+	if opts.rt:
+		_setup_rt()
 	path = city.camera_path()
 	look = city.camera_targets()
 	if opts.overlay:
@@ -88,6 +94,9 @@ func _parse_args() -> void:
 					opts.size = Vector2i(int(p[0]), int(p[1]))
 			"--windowed":
 				opts.windowed = true
+				used = false
+			"--rt":
+				opts.rt = true
 				used = false
 			"--no-overlay":
 				opts.overlay = false
@@ -172,13 +181,36 @@ func _setup_environment() -> void:
 	env.adjustment_saturation = 1.05
 	env.adjustment_contrast = 1.05
 	var we := WorldEnvironment.new()
+	we.name = "Env"
 	we.environment = env
 	add_child(we)
 
 
+func _setup_rt() -> void:
+	rt = RTEffect.new()
+	if not rt.supported:
+		print("bench: RT недоступен — ", rt.status)
+		return
+	var t0 := Time.get_ticks_msec()
+	var sc: Array = city.rt_scene()
+	rt.set_scene(sc[0], sc[1])
+	rt.ao_rays = preset.get("rt_rays", 2)
+	rt.sun_dir = sun.global_transform.basis.z
+	rt.sun_energy = sun.light_energy
+	rt.sun_color = sun.light_color
+	var comp := Compositor.new()
+	comp.compositor_effects = [rt]
+	cam.compositor = comp
+	# RT заменяет экранные AO и отражения
+	var env := (get_node("Env") as WorldEnvironment).environment
+	env.ssao_enabled = false
+	env.ssr_enabled = false
+	print("bench: RT — сеток %d, экземпляров %d, подготовка %d мс" % [sc[0].size(), sc[1].size(), Time.get_ticks_msec() - t0])
+
+
 func _setup_sun() -> void:
 	# Низкое солнце в сумерках: длинные тени и тёплый контровой свет
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-11.0, 205.0, 0.0)
 	sun.light_color = Color(1.0, 0.62, 0.38)
 	sun.light_energy = 1.6
@@ -295,6 +327,7 @@ func _finish(aborted: bool) -> void:
 		"api": RenderingServer.get_current_rendering_driver_name(), "adapter": RenderingServer.get_video_adapter_name(),
 		"vendor": RenderingServer.get_video_adapter_vendor(), "preset": opts.preset,
 		"render_height": preset.render_height, "aborted": aborted, "frames": times.size(),
+		"rt": opts.rt and rt != null and rt.supported, "rt_status": rt.status if rt != null else "",
 		"vram_used_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
 	}
 	if times.size() > 0:

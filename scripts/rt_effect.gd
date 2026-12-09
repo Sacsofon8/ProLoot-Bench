@@ -1,0 +1,198 @@
+extends CompositorEffect
+## Трассировка лучей на Vulkan: RTAO и отражения через ray query.
+##
+## Геометрия города (сетки и все экземпляры) передаётся из city.gd методом set_scene();
+## ускоряющие структуры (BLAS на каждую сетку, общий TLAS) строятся на потоке отрисовки при первом кадре.
+
+const SHADER := "res://shaders/rt_effects.glsl"
+
+var ao_radius := 2.5
+var ao_rays := 2
+var ao_strength := 0.85
+var reflections := 1.0
+var reflection_distance := 220.0
+var sun_dir := Vector3(0.3, 0.2, 0.9)
+var sun_energy := 1.6
+var sun_color := Color(1.0, 0.62, 0.38)
+var sky_zenith := Color(0.18, 0.24, 0.42)
+var sky_horizon := Color(0.95, 0.62, 0.42)
+
+var supported := false
+var status := "нет данных"
+var instance_count := 0
+
+var _meshes: Array = []       # [{v: PackedVector3Array, i: PackedInt32Array, albedo: Color}]
+var _instances: Array = []    # [mesh index, Transform3D]
+var _rd: RenderingDevice
+var _built := false
+var _shader: RID
+var _pipeline: RID
+var _sampler: RID
+var _tlas: RID
+var _albedo_buf: RID
+var _params_buf: RID
+var _owned: Array[RID] = []
+var _frame := 0
+
+
+func _init() -> void:
+	effect_callback_type = CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE
+	needs_normal_roughness = true
+	access_resolved_color = false
+	access_resolved_depth = false
+	var rd := RenderingServer.get_rendering_device()
+	supported = rd != null and RenderingServer.get_current_rendering_driver_name() == "vulkan" \
+		and rd.has_feature(RenderingDevice.SUPPORTS_RAY_QUERY)
+	enabled = supported
+	status = "готово к сборке" if supported else "видеокарта или API без ray query"
+
+
+func set_scene(meshes: Array, instances: Array) -> void:
+	_meshes = meshes
+	_instances = instances
+	instance_count = instances.size()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _rd != null:
+		for r in _owned:
+			if r.is_valid():
+				_rd.free_rid(r)
+
+
+func _build() -> void:
+	_built = true
+	_rd = RenderingServer.get_rendering_device()
+	var sf := load(SHADER) as RDShaderFile
+	if sf == null:
+		status = "нет шейдера"
+		return
+	var spirv := sf.get_spirv()
+	if spirv.compile_error_compute != "":
+		status = "ошибка шейдера: " + spirv.compile_error_compute
+		push_error(status)
+		return
+	_shader = _rd.shader_create_from_spirv(spirv)
+	_pipeline = _rd.compute_pipeline_create(_shader)
+	_owned.append_array([_shader, _pipeline])
+	var ss := RDSamplerState.new()
+	ss.min_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
+	ss.mag_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
+	_sampler = _rd.sampler_create(ss)
+	_owned.append(_sampler)
+
+	var bits := RenderingDevice.BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT \
+		| RenderingDevice.BUFFER_CREATION_DEVICE_ADDRESS_BIT
+	var blas_list: Array[RID] = []
+	var albedo := PackedFloat32Array()
+	for m: Dictionary in _meshes:
+		var verts: PackedVector3Array = m.v
+		var idx: PackedInt32Array = m.i
+		var c: Color = m.albedo
+		albedo.append_array([c.r, c.g, c.b, 1.0])
+		if verts.is_empty() or idx.size() < 3:
+			blas_list.append(RID())
+			continue
+		var vb := _rd.vertex_buffer_create(verts.size() * 12, verts.to_byte_array(), bits)
+		var ib := _rd.index_buffer_create(idx.size(), RenderingDevice.INDEX_BUFFER_FORMAT_UINT32, idx.to_byte_array(), false, bits)
+		var g := RDAccelerationStructureGeometry.new()
+		g.flags = RenderingDevice.ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT
+		g.vertex_buffer = vb
+		g.vertex_offset = 0
+		g.vertex_stride = 12
+		g.vertex_count = verts.size()
+		g.vertex_format = RenderingDevice.DATA_FORMAT_R32G32B32_SFLOAT
+		g.index_buffer = ib
+		g.index_offset = 0
+		g.index_count = idx.size()
+		var blas := _rd.blas_create([g], RenderingDevice.ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT)
+		_rd.blas_build(blas)
+		blas_list.append(blas)
+		_owned.append_array([blas, vb, ib])
+	var inst_list: Array[RDAccelerationStructureInstance] = []
+	for e: Array in _instances:
+		var b: RID = blas_list[e[0]]
+		if not b.is_valid():
+			continue
+		var ai := RDAccelerationStructureInstance.new()
+		ai.transform = e[1]
+		ai.id = e[0]
+		ai.mask = 0xFF
+		ai.hit_sbt_range = 0
+		ai.flags = RenderingDevice.ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT
+		ai.blas = b
+		inst_list.append(ai)
+	if inst_list.is_empty():
+		status = "нет геометрии"
+		return
+	_tlas = _rd.tlas_create(inst_list.size(), RenderingDevice.ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT)
+	_rd.tlas_build(_tlas, inst_list)
+	_owned.append(_tlas)
+	_albedo_buf = _rd.storage_buffer_create(albedo.size() * 4, albedo.to_byte_array())
+	_params_buf = _rd.uniform_buffer_create(256)
+	_owned.append_array([_albedo_buf, _params_buf])
+	instance_count = inst_list.size()
+	status = "сетки %d, экземпляры %d" % [_meshes.size(), inst_list.size()]
+	_meshes.clear()
+	_instances.clear()
+
+
+static func _put_mat(a: PackedFloat32Array, p: Projection) -> void:
+	for col in [p.x, p.y, p.z, p.w]:
+		a.append_array([col.x, col.y, col.z, col.w])
+
+
+func _render_callback(type: int, data: RenderData) -> void:
+	if type != effect_callback_type or not supported:
+		return
+	if not _built:
+		_build()
+	if not _tlas.is_valid():
+		return
+	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
+	var sd := data.get_render_scene_data()
+	if buffers == null or sd == null:
+		return
+	var size := buffers.get_internal_size()
+	if size.x == 0 or size.y == 0:
+		return
+	_frame += 1
+	var cam: Transform3D = sd.get_cam_transform()
+	var p := PackedFloat32Array()
+	_put_mat(p, sd.get_cam_projection().inverse())
+	_put_mat(p, Projection(cam))
+	var sd_dir := sun_dir.normalized()
+	p.append_array([sd_dir.x, sd_dir.y, sd_dir.z, sun_energy])
+	p.append_array([sun_color.r, sun_color.g, sun_color.b, 1.0])
+	p.append_array([sky_zenith.r, sky_zenith.g, sky_zenith.b, 1.0])
+	p.append_array([sky_horizon.r, sky_horizon.g, sky_horizon.b, 1.0])
+	p.append_array([ao_radius, float(ao_rays), reflections, float(_frame % 4096)])
+	p.append_array([float(size.x), float(size.y), ao_strength, reflection_distance])
+	_rd.buffer_update(_params_buf, 0, p.size() * 4, p.to_byte_array())
+
+	for view in buffers.get_view_count():
+		var color := buffers.get_color_layer(view)
+		var depth := buffers.get_depth_layer(view)
+		var nr := buffers.get_texture_slice("forward_clustered", "normal_roughness", view, 0, 1, 1)
+		var u: Array[RDUniform] = []
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_IMAGE, 0, [color]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, [_sampler, depth]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, [_sampler, nr]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, 3, [_tlas]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 4, [_albedo_buf]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, 5, [_params_buf]))
+		var uset := UniformSetCacheRD.get_cache(_shader, 0, u)
+		var cl := _rd.compute_list_begin()
+		_rd.compute_list_bind_compute_pipeline(cl, _pipeline)
+		_rd.compute_list_bind_uniform_set(cl, uset, 0)
+		_rd.compute_list_dispatch(cl, (size.x + 7) / 8, (size.y + 7) / 8, 1)
+		_rd.compute_list_end()
+
+
+static func _uniform(t: int, binding: int, ids: Array) -> RDUniform:
+	var u := RDUniform.new()
+	u.uniform_type = t
+	u.binding = binding
+	for r: RID in ids:
+		u.add_id(r)
+	return u

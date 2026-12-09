@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://pwqbhqhwfcvj"
+path="res://.godot/imported/rt_effects.glsl-64ba4743f85ba7c964e30a14d33c95ce.res"
+
+[deps]
+
+source_file="res://shaders/rt_effects.glsl"
+dest_files=["res://.godot/imported/rt_effects.glsl-64ba4743f85ba7c964e30a14d33c95ce.res"]
+
+[params]
+

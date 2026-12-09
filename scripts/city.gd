@@ -250,3 +250,71 @@ func camera_targets() -> PackedVector3Array:
 	for p: Array in layout.get("camera", []):
 		out.append(to_godot(p[3], p[4], p[5]))
 	return out
+
+
+## Геометрия для трассировки лучей: [сетки, экземпляры]. Сетки — вершины и индексы в локальных координатах,
+## экземпляры — [индекс сетки, мировое преобразование].
+func rt_scene() -> Array:
+	var index := {}
+	var meshes := []
+	var inst := []
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		stack.append_array(n.get_children())
+		if n is MultiMeshInstance3D and n.multimesh != null and n.multimesh.mesh != null:
+			var mm: MultiMesh = n.multimesh
+			var k := _rt_index(mm.mesh, null, index, meshes)
+			var g: Transform3D = n.global_transform
+			for i in mm.instance_count:
+				inst.append([k, g * mm.get_instance_transform(i)])
+		elif n is MeshInstance3D and n.mesh != null and n.visible:
+			var k := _rt_index(n.mesh, n.material_override, index, meshes)
+			inst.append([k, n.global_transform])
+	return [meshes, inst]
+
+
+func _rt_index(mesh: Mesh, override: Material, index: Dictionary, meshes: Array) -> int:
+	var key := [mesh, override]
+	if index.has(key):
+		return index[key]
+	var v := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for s in mesh.get_surface_count():
+		if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arr := mesh.surface_get_arrays(s)
+		var sv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var si: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var base := v.size()
+		v.append_array(sv)
+		if si.is_empty():
+			for j in sv.size():
+				idx.append(base + j)
+		elif base == 0:
+			idx.append_array(si)
+		else:
+			for j in si:
+				idx.append(base + j)
+	var mat: Material = override if override != null else (mesh.surface_get_material(0) if mesh.get_surface_count() > 0 else null)
+	meshes.append({"v": v, "i": idx, "albedo": _rt_albedo(mat)})
+	index[key] = meshes.size() - 1
+	return meshes.size() - 1
+
+
+static func _rt_albedo(mat: Material) -> Color:
+	if mat == null:
+		return Color(0.4, 0.4, 0.4)
+	var name := mat.resource_name.to_lower()
+	if name.contains("glass"):
+		return Color(0.05, 0.06, 0.07)
+	if name.contains("brick"):
+		return Color(0.42, 0.2, 0.13)
+	if name.contains("plaster"):
+		return Color(0.55, 0.36, 0.24)
+	if mat is BaseMaterial3D:
+		var c: Color = mat.albedo_color
+		if mat.albedo_texture != null:
+			c *= Color(0.4, 0.36, 0.32)
+		return c
+	return Color(0.4, 0.4, 0.4)

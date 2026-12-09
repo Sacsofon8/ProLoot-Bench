@@ -86,6 +86,11 @@ jobs:
               --at $at --frames 10 --screenshot $PWD/shot-$at.png --out $PWD/result.json 2>&1 \
               | grep -E "city:|bench:|ERROR" | head -8
           done
+          timeout 900 xvfb-run -a -s "-screen 0 960x540x24" build/linux/ProLootBench.x86_64 \
+            --rendering-driver vulkan -- --preset high --windowed --size 960x540 --render-height 540 \
+            --at 0.3 --frames 10 --rt --screenshot $PWD/shot-rt-0.3.png --out $PWD/result-rt.json 2>&1 \
+            | grep -E "city:|bench:|ERROR|rt" | head -12
+          grep -E '"rt' result-rt.json || true
           ls -la shot-*.png || true
 
       - name: Package
