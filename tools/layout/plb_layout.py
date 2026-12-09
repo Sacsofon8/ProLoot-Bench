@@ -20,9 +20,9 @@ MOD = 3.0
 FLOOR = 3.0
 HERE = os.path.dirname(os.path.abspath(__file__))
 KITS = {
-    "factory": "modular_factory_facade", "apartments": "modular_urban_apartments_facade",
+    "factory": "modular_factory_facade",
     "fence": "modular_chainlink_fence", "poles": "modular_electricity_poles",
-    "gutter": "modular_metal_gutter", "pipes": "modular_industrial_pipes_01",
+    "gutter": "modular_metal_gutter",
 }
 PIECES = json.load(open(os.path.join(HERE, "kit_pieces.json")))
 
@@ -400,6 +400,12 @@ def city(seed=11):
     w_end = 16
     decorate(L, building(L, X1, w_end * MOD / 2, -90, w_end, 7, 5, rng), rng)
     decorate(L, building(L, X0, -w_end * MOD / 2, 90, w_end, 7, 4, rng), rng)
+    # торцы дворов тоже закрыты корпусами, чтобы в конце двора не было пустоты
+    for sgn in (1, -1):
+        y_a, y_b = sgn * y_back1, sgn * y_row2
+        lo = min(y_a, y_b)
+        decorate(L, building(L, X1, lo + 7 * MOD, -90, 7, 6, 4, rng, garages=False), rng, street_lamps=False)
+        decorate(L, building(L, X0, lo, 90, 7, 6, 4, rng, garages=False), rng, street_lamps=False)
     L.chimneys.append([X1 + 32, 6.0, 2.6, 1.5, 58.0])
     L.chimneys.append([-70.0, y_row2 + 12, 2.0, 1.2, 44.0])
 

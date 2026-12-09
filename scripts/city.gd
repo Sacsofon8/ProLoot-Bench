@@ -12,9 +12,12 @@ const HDRI := "twilight_sunset"
 const CELL := 40.0
 
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
+## [текстура, метров на повтор, множитель шероховатости]
 const BOX_MATERIALS := {
-	"asphalt": ["worn_asphalt", 6.0], "sidewalk": ["concrete_pavement", 3.0], "ground": ["gravel_concrete", 8.0],
-	"roof": ["rough_concrete", 6.0], "interior": ["", 1.0],
+	"cobble": ["cobblestone_floor_08", 2.5, 0.45], "asphalt": ["worn_asphalt", 6.0, 1.0],
+	"sidewalk": ["concrete_pavement", 3.0, 0.8], "curb": ["rough_concrete", 1.5, 0.8],
+	"ground": ["dirty_concrete", 6.0, 1.0], "yard": ["gravel_concrete", 5.0, 0.9],
+	"roof": ["rough_concrete", 6.0, 1.0], "interior": ["", 1.0, 1.0], "chimney": ["red_brick", 2.0, 1.0],
 }
 
 var layout: Dictionary = {}
@@ -84,6 +87,8 @@ func build(preset: Dictionary) -> void:
 	_build_pieces()
 	_build_props(preset.get("density", 1.0))
 	_build_boxes()
+	_build_chimneys()
+	_build_cables()
 	_build_lights(preset.get("lights", 120), preset.get("light_shadows", 8))
 	print("city: деталей %d в %d мультимешах, предметов %d, света %d, нет ассетов: %d %s" % [
 		stats.pieces, stats.multimeshes, stats.props, stats.lights, stats.missing.size(), stats.missing.slice(0, 8)])
@@ -156,9 +161,10 @@ func _box_material(name: String) -> Material:
 	if _materials.has(name):
 		return _materials[name]
 	var m := StandardMaterial3D.new()
-	var spec: Array = BOX_MATERIALS.get(name, ["", 1.0])
+	var spec: Array = BOX_MATERIALS.get(name, ["", 1.0, 1.0])
 	var tex_id: String = spec[0]
-	m.albedo_color = Color(0.04, 0.04, 0.045) if name == "interior" else Color(0.5, 0.5, 0.5)
+	m.albedo_color = Color(0.015, 0.014, 0.013) if name == "interior" else Color(0.5, 0.5, 0.5)
+	m.roughness = float(spec[2])
 	if tex_id != "":
 		var albedo := _texture(tex_id, "diff")
 		if albedo != null:
@@ -179,7 +185,7 @@ func _box_material(name: String) -> Material:
 			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
 			m.metallic = 1.0
 		else:
-			m.roughness = 0.9
+			m.roughness = 0.9 * float(spec[2])
 		m.uv1_triplanar = true
 		m.uv1_world_triplanar = true
 		m.uv1_scale = Vector3.ONE / float(spec[1])
@@ -204,9 +210,21 @@ func _build_boxes() -> void:
 		add_child(mi)
 
 
+## Свет ближе к маршруту камеры важнее: сортируем по расстоянию до маршрута, тени — у ближайших
 func _build_lights(limit: int, shadows: int) -> void:
+	var path := camera_path()
+	var ls: Array = layout.get("lights", []).duplicate()
+	var dist := func(l: Array) -> float:
+		var p := to_godot(l[0], l[1], l[2])
+		var best := INF
+		for c in path:
+			best = minf(best, p.distance_squared_to(c))
+		return best
+	for l: Array in ls:
+		l.append(dist.call(l))
+	ls.sort_custom(func(a: Array, b: Array) -> bool: return a[9] < b[9])
 	var n := 0
-	for l: Array in layout.get("lights", []):
+	for l: Array in ls:
 		if n >= limit:
 			break
 		var o := OmniLight3D.new()
@@ -220,6 +238,70 @@ func _build_lights(limit: int, shadows: int) -> void:
 		add_child(o)
 		n += 1
 	stats.lights = n
+
+
+func _build_chimneys() -> void:
+	for c: Array in layout.get("chimneys", []):
+		var cm := CylinderMesh.new()
+		cm.bottom_radius = c[2]
+		cm.top_radius = c[3]
+		cm.height = c[4]
+		cm.radial_segments = 32
+		cm.rings = 8
+		var mi := MeshInstance3D.new()
+		mi.mesh = cm
+		mi.material_override = _box_material("chimney")
+		mi.position = to_godot(c[0], c[1], c[4] * 0.5)
+		add_child(mi)
+		# венчающий пояс
+		var ring := CylinderMesh.new()
+		ring.bottom_radius = c[3] + 0.25
+		ring.top_radius = c[3] + 0.3
+		ring.height = 1.2
+		var rm := MeshInstance3D.new()
+		rm.mesh = ring
+		rm.material_override = _box_material("chimney")
+		rm.position = to_godot(c[0], c[1], c[4] - 0.6)
+		add_child(rm)
+
+
+## Провода — тонкие трубки по параболе провиса, одна сетка на все
+func _build_cables() -> void:
+	var cables: Array = layout.get("cables", [])
+	if cables.is_empty():
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEG := 20
+	const SIDES := 5
+	const R := 0.014
+	for c: Array in cables:
+		var a := to_godot(c[0], c[1], c[2])
+		var b := to_godot(c[3], c[4], c[5])
+		var sag: float = c[6]
+		var pts: Array[Vector3] = []
+		for i in SEG + 1:
+			var t := float(i) / SEG
+			pts.append(a.lerp(b, t) - Vector3(0, sag * 4.0 * t * (1.0 - t), 0))
+		for i in SEG:
+			var d := (pts[i + 1] - pts[i]).normalized()
+			var side := d.cross(Vector3.UP).normalized()
+			var up := side.cross(d)
+			for k in SIDES:
+				var a0 := TAU * k / SIDES
+				var a1 := TAU * (k + 1) / SIDES
+				var o0 := (side * cos(a0) + up * sin(a0)) * R
+				var o1 := (side * cos(a1) + up * sin(a1)) * R
+				for v in [pts[i] + o0, pts[i + 1] + o0, pts[i + 1] + o1, pts[i] + o0, pts[i + 1] + o1, pts[i] + o1]:
+					st.add_vertex(v)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.02, 0.02, 0.02)
+	m.roughness = 0.6
+	mi.material_override = m
+	add_child(mi)
 
 
 func _fallback_ground() -> void:

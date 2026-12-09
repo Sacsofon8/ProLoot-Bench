@@ -84,7 +84,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers xvfb > /dev/null
           chmod +x build/linux/ProLootBench.x86_64
-          for at in 0.04 0.3 0.55; do
+          for at in 0.05 0.3 0.5 0.92; do
             timeout 600 xvfb-run -a -s "-screen 0 960x540x24" build/linux/ProLootBench.x86_64 \
               --rendering-driver vulkan -- --preset high --windowed --size 960x540 --render-height 540 \
               --at $at --frames 10 --screenshot $PWD/shot-$at.png --out $PWD/result.json 2>&1 \
