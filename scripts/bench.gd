@@ -17,6 +17,35 @@ const WARMUP_SEC := 2.0
 const Presets := preload("res://scripts/presets.gd")
 const City := preload("res://scripts/city.gd")
 const RTEffect := preload("res://scripts/rt_effect.gd")
+const SKY_SHADER := """
+shader_type sky;
+uniform sampler2D panorama : source_color, filter_linear, hint_default_black;
+uniform bool has_panorama = false;
+uniform vec3 zenith : source_color = vec3(0.16, 0.22, 0.40);
+uniform vec3 horizon : source_color = vec3(0.98, 0.62, 0.42);
+uniform vec3 ground : source_color = vec3(0.20, 0.17, 0.17);
+uniform float energy = 1.0;
+
+vec3 pano(vec3 d) {
+	vec2 uv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+	return texture(panorama, uv).rgb;
+}
+
+void sky() {
+	vec3 d = EYEDIR;
+	if (AT_CUBEMAP_PASS && has_panorama) {
+		COLOR = pano(d) * energy;
+	} else {
+		float h = d.y;
+		vec3 c = mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.45));
+		c = mix(c, ground, smoothstep(0.0, -0.08, h));
+		vec3 sd = normalize(LIGHT0_DIRECTION);
+		float s = max(dot(d, sd), 0.0);
+		c += LIGHT0_COLOR * (pow(s, 600.0) * 30.0 + pow(s, 12.0) * 0.35) * LIGHT0_ENERGY * 0.4;
+		COLOR = c * energy;
+	}
+}
+"""
 
 var opts := {
 	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
@@ -133,18 +162,14 @@ func _setup_environment() -> void:
 	var env := Environment.new()
 	var hdri: Texture2D = city.load_hdri()
 	var sky := Sky.new()
-	if hdri != null:
-		var m := PanoramaSkyMaterial.new()
-		m.panorama = hdri
-		m.energy_multiplier = 0.9
-		sky.sky_material = m
-	else:
-		var p := ProceduralSkyMaterial.new()
-		p.sky_top_color = Color(0.16, 0.20, 0.34)
-		p.sky_horizon_color = Color(0.95, 0.55, 0.32)
-		p.ground_horizon_color = Color(0.35, 0.25, 0.22)
-		p.ground_bottom_color = Color(0.05, 0.05, 0.06)
-		sky.sky_material = p
+	# Фон — свой градиент заката, освещение — от панорамы: на панораме у горизонта чужие дома и деревья
+	var sm := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = SKY_SHADER
+	sm.shader = sh
+	sm.set_shader_parameter("panorama", hdri)
+	sm.set_shader_parameter("has_panorama", hdri != null)
+	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_512
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
