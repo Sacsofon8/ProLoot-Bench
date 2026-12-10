@@ -19,6 +19,8 @@ window/stretch/mode="disabled"
 
 [rendering]
 
+limits/cluster_builder/max_clustered_elements=4096
+
 renderer/rendering_method="forward_plus"
 rendering_device/driver.windows="d3d12"
 rendering_device/driver.linuxbsd="vulkan"
@@ -46,4 +48,11 @@ scene={
 "meshes/generate_lods": true,
 "meshes/create_shadow_meshes": true,
 "meshes/light_baking": 0
+}
+
+[shader_globals]
+
+plb_wind={
+"type": "vec4",
+"value": Vector4(1, 0.3, 0.5, 0)
 }

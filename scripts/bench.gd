@@ -11,6 +11,7 @@ extends Node3D
 ##   --at 0.4 --frames 12               камера стоит в точке маршрута, снимок на последнем кадре
 ##   --render-height 720                своё разрешение отрисовки вместо пресета
 ##   --vram-gb 12                       дополнительно занять видеопамять (ГБ) текстурами, которые читаются в кадре
+##   --particles 20000                  число листьев и обрывков бумаги вместо пресета
 ##   --rt                               трассировка лучей (только Vulkan с ray query): RTAO и отражения
 ##   --no-overlay                       без панели показателей
 
@@ -18,45 +19,22 @@ const WARMUP_SEC := 2.0
 const Presets := preload("res://scripts/presets.gd")
 const City := preload("res://scripts/city.gd")
 const RTEffect := preload("res://scripts/rt_effect.gd")
-const SKY_SHADER := """
-shader_type sky;
-uniform sampler2D panorama : source_color, filter_linear, hint_default_black;
-uniform bool has_panorama = false;
-uniform vec3 zenith : source_color = vec3(0.16, 0.22, 0.40);
-uniform vec3 horizon : source_color = vec3(0.98, 0.62, 0.42);
-uniform vec3 ground : source_color = vec3(0.20, 0.17, 0.17);
-uniform float energy = 1.0;
-
-vec3 pano(vec3 d) {
-	vec2 uv = vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
-	return texture(panorama, uv).rgb;
-}
-
-void sky() {
-	vec3 d = EYEDIR;
-	if (AT_CUBEMAP_PASS && has_panorama) {
-		COLOR = pano(d) * energy;
-	} else {
-		float h = d.y;
-		vec3 c = mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.45));
-		c = mix(c, ground, smoothstep(0.0, -0.08, h));
-		vec3 sd = normalize(LIGHT0_DIRECTION);
-		float s = max(dot(d, sd), 0.0);
-		c += LIGHT0_COLOR * (pow(s, 600.0) * 30.0 + pow(s, 12.0) * 0.35) * LIGHT0_ENERGY * 0.4;
-		COLOR = c * energy;
-	}
-}
-"""
+const Fx := preload("res://scripts/fx.gd")
+const Launcher := preload("res://scripts/launcher.gd")
+const SKY := preload("res://shaders/sky_evening.gdshader")
+## Направление на только что севшее солнце: на востоке, по ходу камеры, чтобы зарево отражалось в мокрой мостовой
+const SUN_DIR := Vector3(0.96, 0.03, 0.28)
 
 var opts := {
 	"preset": "high", "duration": 60.0, "frames": 0, "out": "", "screenshot": "", "shot_at": 0.3,
-	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0, "rt": false, "vram_gb": -1.0,
+	"windowed": false, "size": Vector2i(1920, 1080), "overlay": true, "at": -1.0, "render_height": 0, "rt": false, "vram_gb": -1.0, "particles": -1, "from_launcher": false, "launcher_result": "",
 }
 var preset: Dictionary
 var cam: Camera3D
 var sun: DirectionalLight3D
 var rt: CompositorEffect
 var city: Node3D
+var fx: Node3D
 var overlay: Label
 var path: PackedVector3Array
 var look: PackedVector3Array
@@ -77,11 +55,20 @@ var window_frames := 0
 
 func _ready() -> void:
 	_parse_args()
+	# Без параметров (двойной щелчок по программе) — открываем лаунчер
+	var user_args := OS.get_cmdline_user_args()
+	if user_args.is_empty() or opts.launcher_result != "":
+		_show_launcher()
+		return
 	preset = Presets.get_preset(opts.preset)
 	_setup_window()
 	city = City.new()
+	city.pom_steps = preset.get("pom", 24)
 	add_child(city)
 	city.build(preset)
+	fx = Fx.new()
+	add_child(fx)
+	fx.build(city, preset, opts.particles if opts.particles >= 0 else int(preset.get("debris", 8000)))
 	var vram_gb: float = opts.vram_gb if opts.vram_gb >= 0.0 else float(preset.get("vram_gb", 0.0))
 	if vram_gb > 0.0:
 		print("bench: нагрузка на видеопамять — текстур ", city.apply_vram_load(vram_gb))
@@ -105,6 +92,25 @@ func _ready() -> void:
 	print("bench: ready, preset=%s driver=%s adapter=%s" % [opts.preset, RenderingServer.get_current_rendering_driver_name(), RenderingServer.get_video_adapter_name()])
 
 
+func _show_launcher() -> void:
+	finished = true
+	var w := get_window()
+	w.mode = Window.MODE_WINDOWED
+	w.size = Vector2i(1180, 760)
+	w.move_to_center()
+	get_viewport().scaling_3d_scale = 1.0
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var l := Launcher.new()
+	l.setup(opts.launcher_result)
+	layer.add_child(l)
+	if opts.screenshot != "":
+		for i in 8:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(opts.screenshot)
+		get_tree().quit()
+
+
 func _parse_args() -> void:
 	var a := OS.get_cmdline_user_args()
 	var i := 0
@@ -121,6 +127,7 @@ func _parse_args() -> void:
 			"--shot-at": opts.shot_at = float(v)
 			"--at": opts.at = float(v)
 			"--vram-gb": opts.vram_gb = float(v)
+			"--particles": opts.particles = int(v)
 			"--render-height": opts.render_height = int(v)
 			"--size":
 				var p := v.split("x")
@@ -132,6 +139,10 @@ func _parse_args() -> void:
 			"--rt":
 				opts.rt = true
 				used = false
+			"--from-launcher":
+				opts.from_launcher = true
+				used = false
+			"--launcher-result": opts.launcher_result = v
 			"--no-overlay":
 				opts.overlay = false
 				used = false
@@ -164,52 +175,54 @@ func _setup_window() -> void:
 
 
 func _setup_environment() -> void:
+	# Вечер после дождя: небо ещё светится у горизонта, основной свет — фонари, воздух влажный
 	var env := Environment.new()
-	var hdri: Texture2D = city.load_hdri()
 	var sky := Sky.new()
-	# Фон — свой градиент заката, освещение — от панорамы: на панораме у горизонта чужие дома и деревья
 	var sm := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = SKY_SHADER
-	sm.shader = sh
-	sm.set_shader_parameter("panorama", hdri)
-	sm.set_shader_parameter("has_panorama", hdri != null)
+	sm.shader = SKY
+	sm.set_shader_parameter("sun_dir", SUN_DIR)
 	sky.sky_material = sm
-	sky.radiance_size = Sky.RADIANCE_SIZE_512
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 1.0
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.1
+	env.tonemap_exposure = 1.35
 	env.glow_enabled = true
-	env.glow_intensity = 0.6
-	env.glow_bloom = 0.06
-	env.glow_hdr_threshold = 1.2
+	env.glow_intensity = 0.8
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.0
 	env.ssao_enabled = preset.ssao
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 2.0
 	env.ssil_enabled = preset.ssil
 	env.ssr_enabled = preset.ssr
-	env.ssr_max_steps = 96
+	env.ssr_max_steps = 128
+	env.ssr_fade_in = 0.05
+	env.ssr_fade_out = 1.5
 	env.sdfgi_enabled = preset.sdfgi
 	env.sdfgi_cascades = 6
 	env.sdfgi_use_occlusion = true
-	env.sdfgi_energy = 1.0
+	env.sdfgi_energy = 1.2
 	env.volumetric_fog_enabled = preset.volumetric_fog
-	env.volumetric_fog_density = 0.0035
-	env.volumetric_fog_albedo = Color(0.85, 0.82, 0.8)
-	env.volumetric_fog_length = 220.0
-	env.volumetric_fog_anisotropy = 0.35
-	env.volumetric_fog_ambient_inject = 0.3
+	env.volumetric_fog_density = 0.008
+	env.volumetric_fog_albedo = Color(0.8, 0.82, 0.86)
+	env.volumetric_fog_length = 160.0
+	env.volumetric_fog_anisotropy = 0.6
+	env.volumetric_fog_ambient_inject = 0.15
+	env.volumetric_fog_sky_affect = 0.4
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.55, 0.45, 0.45)
-	env.fog_density = 0.0007
-	env.fog_sky_affect = 0.25
+	env.fog_light_color = Color(0.2, 0.2, 0.28)
+	env.fog_density = 0.0012
+	env.fog_sky_affect = 0.15
+	env.fog_height = 6.0
+	env.fog_height_density = 0.02
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.05
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.06
 	var we := WorldEnvironment.new()
 	we.name = "Env"
 	we.environment = env
@@ -239,17 +252,19 @@ func _setup_rt() -> void:
 
 
 func _setup_sun() -> void:
-	# Низкое солнце в сумерках: длинные тени и тёплый контровой свет
+	# Солнце уже за горизонтом: слабый холодный свет неба сверху-сбоку, тени мягкие
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-11.0, 205.0, 0.0)
-	sun.light_color = Color(1.0, 0.62, 0.38)
-	sun.light_energy = 1.6
+	var dir_to_light := Vector3(SUN_DIR.x * 0.6, 0.55, SUN_DIR.z * 0.6 + 0.3).normalized()
+	add_child(sun)
+	sun.look_at_from_position(Vector3.ZERO, -dir_to_light, Vector3.UP)
+	sun.light_color = Color(0.62, 0.68, 0.9)
+	sun.light_energy = 0.35
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 420.0
-	sun.light_volumetric_fog_energy = 0.5
-	sun.shadow_blur = 1.2
-	add_child(sun)
+	sun.directional_shadow_max_distance = 300.0
+	sun.light_volumetric_fog_energy = 0.2
+	sun.shadow_blur = 2.5
+	sun.light_angular_distance = 6.0
 
 
 func _setup_overlay() -> void:
@@ -286,6 +301,8 @@ func _process(_delta: float) -> void:
 	else:
 		t = clampf((elapsed - WARMUP_SEC) / opts.duration, 0.0, 1.0)
 	_place_camera(t)
+	# Ветер зависит от времени прогона: в режиме кадров — от номера кадра, иначе от часов
+	fx.update(float(frame) / 60.0 if opts.frames > 0 else elapsed)
 
 	var measuring: bool = opts.frames > 0 or elapsed >= WARMUP_SEC
 	if measuring and frame > 0:
@@ -357,6 +374,7 @@ func _finish(aborted: bool) -> void:
 		"api": RenderingServer.get_current_rendering_driver_name(), "adapter": RenderingServer.get_video_adapter_name(),
 		"vendor": RenderingServer.get_video_adapter_vendor(), "preset": opts.preset,
 		"render_height": preset.render_height, "aborted": aborted, "frames": times.size(),
+		"particles": fx.count,
 		"rt": opts.rt and rt != null and rt.supported, "rt_status": rt.status if rt != null else "",
 		"vram_used_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
 	}
@@ -382,6 +400,12 @@ func _finish(aborted: bool) -> void:
 		if f != null:
 			f.store_string(text)
 			f.close()
+	if opts.from_launcher:
+		var args := PackedStringArray()
+		if OS.has_feature("editor"):
+			args.append_array(["--path", ProjectSettings.globalize_path("res://")])
+		args.append_array(["--", "--launcher-result", opts.out])
+		OS.create_process(OS.get_executable_path(), args)
 	get_tree().quit(0 if not aborted else 2)
 
 

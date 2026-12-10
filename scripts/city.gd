@@ -14,6 +14,15 @@ const CELL := 40.0
 const NO_SHADOW := ["street_lamp_02", "industrial_wall_lamp", "flood_lights"]
 
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
+## Мокрая земля: [текстура, метров на повтор, глубина рельефа, доля луж, множитель шероховатости]
+const WET := {
+	"cobble": ["cobblestone_floor_08", 2.2, 0.06, 0.5, 1.0],
+	"sidewalk": ["concrete_pavement", 3.0, 0.012, 0.35, 0.9],
+	"yard": ["gravel_concrete", 4.0, 0.03, 0.55, 1.0],
+	"ground": ["dirty_concrete", 6.0, 0.02, 0.4, 1.0],
+}
+const WET_SHADER := preload("res://shaders/wet_ground.gdshader")
+
 ## [текстура, метров на повтор, множитель шероховатости]
 const BOX_MATERIALS := {
 	"cobble": ["cobblestone_floor_08", 2.5, 0.45], "asphalt": ["worn_asphalt", 6.0, 1.0],
@@ -24,6 +33,7 @@ const BOX_MATERIALS := {
 
 var layout: Dictionary = {}
 var manifest: Dictionary = {}
+var pom_steps := 24
 var stats := {"pieces": 0, "multimeshes": 0, "props": 0, "lights": 0, "missing": []}
 var _materials := {}
 
@@ -91,9 +101,12 @@ func build(preset: Dictionary) -> void:
 	_build_boxes()
 	_build_chimneys()
 	_build_cables()
+	_build_windows()
+	_build_decals(preset.get("decals", 1.0))
 	_build_lights(preset.get("lights", 120), preset.get("light_shadows", 8))
-	print("city: деталей %d в %d мультимешах, предметов %d, света %d, нет ассетов: %d %s" % [
-		stats.pieces, stats.multimeshes, stats.props, stats.lights, stats.missing.size(), stats.missing.slice(0, 8)])
+	print("city: деталей %d в %d мультимешах, предметов %d, света %d, наклеек %d, окон %d, нет ассетов: %d %s" % [
+		stats.pieces, stats.multimeshes, stats.props, stats.lights, stats.get("decals", 0),
+		layout.get("windows", []).size(), stats.missing.size(), stats.missing.slice(0, 8)])
 
 
 func _build_pieces() -> void:
@@ -162,9 +175,59 @@ func _texture(id: String, kind: String) -> Texture2D:
 	return null
 
 
+func _noise_tex(freq: float, seed: int, normal: bool) -> NoiseTexture2D:
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = freq
+	n.seed = seed
+	n.fractal_octaves = 4
+	var t := NoiseTexture2D.new()
+	t.width = 512
+	t.height = 512
+	t.seamless = true
+	t.noise = n
+	t.as_normal_map = normal
+	t.bump_strength = 4.0
+	t.generate_mipmaps = true
+	return t
+
+
+func _wet_material(name: String) -> Material:
+	var spec: Array = WET[name]
+	var m := ShaderMaterial.new()
+	m.shader = WET_SHADER
+	var id: String = spec[0]
+	m.set_shader_parameter("albedo_tex", _texture(id, "diff"))
+	m.set_shader_parameter("normal_tex", _texture(id, "nor_gl"))
+	m.set_shader_parameter("arm_tex", _texture(id, "arm"))
+	var disp := _texture(id, "disp")
+	m.set_shader_parameter("height_tex", disp)
+	m.set_shader_parameter("height_scale", spec[2] if disp != null else 0.0)
+	m.set_shader_parameter("tile", spec[1])
+	m.set_shader_parameter("puddles", spec[3])
+	m.set_shader_parameter("rough_mul", spec[4])
+	m.set_shader_parameter("pom_steps", pom_steps)
+	if not _materials.has("_puddle_noise"):
+		_materials["_puddle_noise"] = _noise_tex(0.012, 3, false)
+		_materials["_ripple"] = _noise_tex(0.05, 9, true)
+	m.set_shader_parameter("puddle_noise", _materials["_puddle_noise"])
+	m.set_shader_parameter("ripple_noise", _materials["_ripple"])
+	return m
+
+
 func _box_material(name: String) -> Material:
 	if _materials.has(name):
 		return _materials[name]
+	if WET.has(name):
+		_materials[name] = _wet_material(name)
+		return _materials[name]
+	if name == "rail" or name == "groove":
+		var rm := StandardMaterial3D.new()
+		rm.albedo_color = Color(0.32, 0.3, 0.28) if name == "rail" else Color(0.02, 0.02, 0.02)
+		rm.metallic = 1.0 if name == "rail" else 0.0
+		rm.roughness = 0.28 if name == "rail" else 0.15
+		_materials[name] = rm
+		return rm
 	var m := StandardMaterial3D.new()
 	var spec: Array = BOX_MATERIALS.get(name, ["", 1.0, 1.0])
 	var tex_id: String = spec[0]
@@ -307,6 +370,82 @@ func _build_cables() -> void:
 	m.roughness = 0.6
 	mi.material_override = m
 	add_child(mi)
+
+
+## Свет в окнах: квадраты с картинкой освещённого цеха за стеклом, яркость и тон из раскладки
+func _build_windows() -> void:
+	var wins: Array = layout.get("windows", [])
+	if wins.is_empty():
+		return
+	var q := QuadMesh.new()
+	q.size = Vector2(2.5, 2.3)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = load("res://assets/fx/window_interior.png")
+	mat.disable_receive_shadows = true
+	q.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = q
+	mm.instance_count = wins.size()
+	var warm := Color(2.6, 1.7, 0.95)
+	var cool := Color(1.5, 1.9, 2.3)
+	for i in wins.size():
+		var w: Array = wins[i]
+		# центр проёма: середина модуля по ширине, 1.55 м над полом этажа, на 0.35 м вглубь от плоскости стены
+		var t := xform(w[0], w[1], w[2] + 1.55, w[3])
+		t.origin += t.basis * Vector3(0, 0, -0.35)
+		mm.set_instance_transform(i, t)
+		var c: Color = warm if int(w[4]) == 0 else cool
+		mm.set_instance_color(i, c * float(w[5]))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.name = "LitWindows"
+	add_child(mmi)
+
+
+## Наклейки: грязь, масло, листва и мусор на земле; копоть, сырость и потёки на стенах
+func _build_decals(density: float) -> void:
+	var tex := {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var n := 0
+	for d: Array in layout.get("decals", []):
+		if density < 1.0 and rng.randf() > density:
+			continue
+		var kind: String = d[0]
+		if not tex.has(kind):
+			var p := "res://assets/decals/%s.png" % kind
+			tex[kind] = load(p) if ResourceLoader.exists(p) else null
+		if tex[kind] == null:
+			continue
+		var dc := Decal.new()
+		dc.texture_albedo = tex[kind]
+		var wall: bool = int(d[8]) == 1
+		# Decal проецирует вдоль своей −Y; для стены поворачиваем так, чтобы −Y смотрела в стену
+		var basis := Basis(Vector3.UP, deg_to_rad(d[4]))
+		if wall:
+			basis = basis * Basis(Vector3.RIGHT, PI / 2.0)
+			dc.size = Vector3(d[5], d[7], d[6])
+		else:
+			dc.size = Vector3(d[5], d[7], d[6])
+		dc.transform = Transform3D(basis, to_godot(d[1], d[2], d[3]))
+		dc.albedo_mix = 1.0
+		dc.upper_fade = 0.3
+		dc.lower_fade = 0.3
+		dc.normal_fade = 0.4 if wall else 0.2
+		dc.cull_mask = 1
+		if kind == "oil":
+			dc.modulate = Color(1, 1, 1, 0.9)
+		dc.distance_fade_enabled = true
+		dc.distance_fade_begin = 70.0 if not wall else 110.0
+		dc.distance_fade_length = 25.0
+		add_child(dc)
+		n += 1
+	stats["decals"] = n
 
 
 func _fallback_ground() -> void:

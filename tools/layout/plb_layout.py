@@ -64,6 +64,8 @@ class Layout:
         self.lights = []      # [x, y, z, r, g, b, energy, range, shadow]
         self.cables = []      # [x0, y0, z0, x1, y1, z1, провис]
         self.chimneys = []    # [x, y, r_низ, r_верх, высота]
+        self.windows = []     # освещённые окна: [x, y, z, поворот, тон 0 — тёплый, 1 — холодный, яркость]
+        self.decals = []      # [вид, x, y, z, поворот, ширина, высота, глубина, на стене 1/0]
         self.camera = []
 
     def piece(self, kit, name, x, y, z, r):
@@ -87,8 +89,13 @@ class Layout:
         self.cables.append([round(v, 3) for v in (*a, *b)] + [sag])
 
     def to_json(self):
-        return {"version": 2, "kits": KITS, "pieces": self.pieces, "props": self.props, "boxes": self.boxes,
-                "lights": self.lights, "cables": self.cables, "chimneys": self.chimneys, "camera": self.camera}
+        return {"version": 3, "kits": KITS, "pieces": self.pieces, "props": self.props, "boxes": self.boxes,
+                "lights": self.lights, "cables": self.cables, "chimneys": self.chimneys, "windows": self.windows,
+                "decals": self.decals, "camera": self.camera}
+
+    def decal(self, kind, x, y, z, r, w, h, depth, wall):
+        self.decals.append([kind, round(x, 2), round(y, 2), round(z, 2), round(r, 1) % 360,
+                            round(w, 2), round(h, 2), round(depth, 2), 1 if wall else 0])
 
 
 class Frame:
@@ -116,7 +123,7 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
     cornice = rng.choice(CORNICES)
     W, D = w * MOD, d * MOD
     F = Frame(ox, oy, rot)
-    spots = {"blank": [], "doors": [], "piers": [], "front": []}
+    spots = {"blank": [], "doors": [], "piers": [], "front": [], "win": [], "modules": []}
 
     def put(name, x, y, z, r):
         wx, wy = F.at(x, y)
@@ -185,6 +192,10 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
                     put(wall[5:], x, y, z, r)
                     if si == 0:
                         spot("front", x, y, z, r)
+                    if not wall.startswith("wall_door"):
+                        spot("win", x, y, z, r)
+                if f == floors - 1:
+                    spot("modules", x, y, z, r)
                 if f == 0:
                     dado = "dado_" + wall[5:] if wall.startswith("wall_door") else "dado_standard_standard_01"
                     if not put(dado, x, y, z, r):
@@ -221,7 +232,7 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
                 x, y = pos(k)
                 put(f"{course}_pier_pedestal_01" if course == "crown" else f"{course}_pier_standard_01", x, y, zc, r)
     # Крыша и тёмный объём внутри: сквозь окна видна темнота цеха, а не небо
-    c = [F.at(px, py) for px, py in ((0, 0), (W, D))]
+    c = [F.at(px, py) for px, py in ((0.3, 0.3), (W - 0.3, D - 0.3))]   # плита внутри парапета
     top_z = floors * FLOOR
     L.box("roof", c[0][0], c[0][1], top_z - 0.3, c[1][0], c[1][1], top_z + 0.05)
     ci = [F.at(px, py) for px, py in ((0.9, 0.9), (W - 0.9, D - 0.9))]
@@ -231,32 +242,52 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
         px, py = F.at(rng.uniform(3, W - 3), rng.uniform(3, D - 3))
         L.prop("utility_box_01", px, py, top_z + 0.05, rot + rng.choice((0, 90, 180, 270)))
     spots["top"] = top_z
+    spots["floors"] = floors
     return spots
 
 
-def decorate(L, s, rng, street_lamps=True):
-    """Навесные предметы: фонари над дверями, кондиционеры на глухих стенах, водостоки по пилястрам,
-    уличные фонари-кронштейны на главном фасаде."""
+def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
+    """Навесные предметы и следы времени на фасаде: фонари над дверями, кондиционеры на глухих стенах,
+    водостоки по пилястрам, кронштейновые фонари, камеры; свет в части окон; копоть, сырость и потёки."""
     for (x, y, z, r) in s["doors"]:
-        if rng.random() < 0.75:
-            ox, oy = rot2(0.0, -0.02, r)
-            L.prop("industrial_wall_lamp", x + ox, y + oy, 3.35, r)
+        if rng.random() < 0.8:
+            lamp, oy_, lz = (("industrial_wall_lamp", -0.02, 3.35) if rng.random() < 0.6
+                             else ("industrial_caged_sconce", -0.07, 3.1))
+            ox, oy = rot2(0.0, oy_, r)
+            L.prop(lamp, x + ox, y + oy, lz, r)
             lx, ly = rot2(0.0, -0.5, r)
-            L.light(x + lx, y + ly, 3.1, COOL, 1.6, 9.0, False)
-        if rng.random() < 0.5:
+            L.light(x + lx, y + ly, lz - 0.25, COOL if lamp == "industrial_wall_lamp" else (1.0, 0.78, 0.5),
+                    1.8, 9.0, False)
+            L.decal("rust", *rot2_add(x, y, 0.0, 0.0, r), lz - 1.0, r, 0.5, 1.6, 0.4, True)
+        roll = rng.random()
+        if roll < 0.45:
             cx, cy = rot2(rng.choice((-2.2, 2.2)), -0.7, r)
-            yard_clutter(L, rng, x + cx, y + cy, 0.6)
+            yard_clutter(L, rng, x + cx, y + cy, 0.6, gz)
+        elif roll < 0.6:
+            cx, cy = rot2(rng.choice((-1.9, 1.9)), -0.45, r)
+            L.prop(rng.choice(("hand_truck", "industrial_storage_cart", "wooden_ladder")), x + cx, y + cy, gz,
+                   r + rng.uniform(-15, 15))
+        L.decal("mud", *rot2_add(x, y, 0.0, -1.2, r), gz, r + rng.uniform(0, 360), 2.4, 2.4, 0.6, False)
     for (x, y, z, r) in s["blank"]:
         roll = rng.random()
         if roll < 0.22:
             ox, oy = rot2(rng.uniform(-0.6, 0.6), -0.23, r)
-            L.prop("exterior_aircon_unit", x + ox, y + oy, z + rng.uniform(0.9, 1.6), r)
+            az = z + rng.uniform(0.9, 1.6)
+            L.prop("exterior_aircon_unit", x + ox, y + oy, az, r)
+            L.decal("rust", x + ox, y + oy, az - 1.1, r, 0.7, 1.6, 0.5, True)
         elif roll < 0.3 and z < 1.0:
             ox, oy = rot2(0.0, -0.06, r)
-            L.prop("power_box_01", x + ox, y + oy, 1.5, r)
+            if roll < 0.26:
+                L.prop("power_box_01", x + ox, y + oy, 1.5, r)
+            else:
+                L.prop("utility_box_02", *rot2_add(x, y, 0.0, -0.24, r), gz, r)
     for (x, y, z, r) in s["piers"]:
         if rng.random() < 0.14:
             downpipe(L, x, y, r, s["top"])
+            L.decal("streak", x, y, s["top"] * 0.5, r, 0.9, s["top"], 0.6, True)
+        elif rng.random() < 0.08:
+            ox, oy = rot2(0.0, -0.02, r)
+            L.prop("security_camera_02", x + ox, y + oy, 4.6, r + rng.choice((-30, 30)))
     if street_lamps:
         for i, (x, y, z, r) in enumerate(s["front"]):
             if z == 0.0 and i % 4 == 1:
@@ -264,6 +295,25 @@ def decorate(L, s, rng, street_lamps=True):
                 L.prop("street_lamp_02", x + ox, y + oy, 5.2, r)
                 lx, ly = rot2(0.0, -0.75, r)
                 L.light(x + lx, y + ly, 5.4, SODIUM, 5.0, 16.0, True)
+    # Свет в окнах: тёплые конторы и холодные цеха, часть окон тёмная
+    for (x, y, z, r) in s["win"]:
+        if rng.random() < lit:
+            L.windows.append([round(x, 2), round(y, 2), round(z, 2), int(r) % 360,
+                              0 if rng.random() < 0.55 else 1, round(rng.uniform(0.5, 1.0), 2)])
+        elif rng.random() < 0.12:
+            L.decal("streak", x, y, z - 0.2, r, 1.2, 2.2, 0.5, True)
+    # Копоть под карнизом и сырость у цоколя
+    top = s["top"]
+    for (x, y, z, r) in s["modules"]:
+        if rng.random() < 0.45:
+            L.decal("soot", x, y, top - 1.0, r, 3.4, 2.2, 0.6, True)
+        if rng.random() < 0.55:
+            L.decal("damp", x, y, 0.75, r, 3.4, 1.6, 0.6, True)
+
+
+def rot2_add(x, y, dx, dy, r):
+    ox, oy = rot2(dx, dy, r)
+    return x + ox, y + oy
 
 
 def downpipe(L, x, y, r, top):
@@ -278,12 +328,14 @@ def downpipe(L, x, y, r, top):
     L.piece("gutter", "modular_metal_gutter_bend", px, py, 0.3, r)
 
 
-def yard_clutter(L, rng, cx, cy, rad):
-    items = ["wooden_crate_01", "plastic_crate_01", "barrel_03", "Barrel_01", "trashbag", "cardboard_box_01",
-             "old_tyre", "propane_tank", "metal_jerrycan", "industrial_pastic_container"]
+def yard_clutter(L, rng, cx, cy, rad, gz=0.0):
+    items = ["wooden_crate_01", "wooden_crate_02", "plastic_crate_01", "plastic_crate_02", "plastic_crate_03",
+             "barrel_03", "Barrel_01", "Barrel_02", "trashbag", "cardboard_box_01", "old_tyre", "propane_tank",
+             "metal_jerrycan", "metal_jerrycan_green", "plastic_jerrycan", "industrial_pastic_container",
+             "compost_bag_02", "can_rusted", "rusted_wheel_rim_01", "rusted_wheel_rim_02", "wooden_military_crate"]
     for _ in range(rng.randint(2, 5)):
         a = rng.choice(items)
-        z = 0.12 + (0.3 if a == "old_tyre" else 0.0)
+        z = gz + {"old_tyre": 0.3, "rusted_wheel_rim_01": 0.2, "rusted_wheel_rim_02": 0.17}.get(a, 0.0)
         L.prop(a, cx + rng.uniform(-rad, rad), cy + rng.uniform(-rad, rad), z, rng.uniform(0, 360))
 
 
@@ -310,7 +362,7 @@ def pole(L, x, y):
     return [(x, y - 0.5, 6.92), (x, y + 0.5, 6.92)]
 
 
-def row(L, rng, x_from, x_to, y_front, side, d_range, fl_range, gaps=(), garages=True, lamps=True):
+def row(L, rng, x_from, x_to, y_front, side, d_range, fl_range, gaps=(), garages=True, lamps=True, gz=0.0, lit=0.22):
     """Сплошной ряд корпусов от x_from до x_to с фасадом по линии y_front. side = +1: фасад смотрит в −Y,
     side = −1: в +Y. gaps — проходы (x_начало, x_конец)."""
     segs = []
@@ -336,8 +388,74 @@ def row(L, rng, x_from, x_to, y_front, side, d_range, fl_range, gaps=(), garages
                 sp = building(L, x, y_front, 0, w, d, floors, rng, garages)
             else:
                 sp = building(L, x + w * MOD, y_front, 180, w, d, floors, rng, garages)
-            decorate(L, sp, rng, street_lamps=lamps)
+            decorate(L, sp, rng, street_lamps=lamps, lit=lit, gz=gz)
             x += w * MOD
+
+
+def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
+    """Окружение: рельсы заводской ветки, деревья и бурьян во дворах, сорняки у стен, урны и гидранты,
+    грязь, масляные пятна, листва и мусор на земле."""
+    # Рельсы колеи 1520 мм вровень с мостовой посередине проезда
+    for yr in (-0.76, 0.76):
+        L.box("rail", X0 - 30, yr - 0.036, -0.03, X1 + 2, yr + 0.036, 0.012)
+        L.box("groove", X0 - 30, yr + (0.036 if yr < 0 else -0.076), -0.04, X1 + 2,
+              yr + (0.076 if yr < 0 else -0.036), -0.005)
+    # Тротуары: урны, гидранты, сорняки в щелях у стен
+    for sgn in (1, -1):
+        x = X0 + 12
+        while x < X1 - 6:
+            roll = rng.random()
+            if roll < 0.18:
+                L.prop("metal_trash_can", x, sgn * (FRONT - 0.45), 0.12, 0 if sgn > 0 else 180)
+            elif roll < 0.26:
+                L.prop("fire_hydrant", x, sgn * (STREET_HALF + 0.55), 0.12, 180 if sgn > 0 else 0)
+            elif roll < 0.4:
+                L.prop(rng.choice(("weed_plant_02", "nettle_plant", "grass_medium_02", "shrub_04")),
+                       x, sgn * (FRONT - 0.18), 0.12, 0 if sgn > 0 else 180)
+            x += rng.uniform(6, 13)
+        # листва и бумажный мусор у бордюра, лужи сами по маске материала
+        x = X0
+        while x < X1:
+            L.decal("leaves", x, sgn * (STREET_HALF + rng.uniform(-0.6, 0.4)), 0.0, rng.uniform(0, 360),
+                    rng.uniform(1.0, 2.2), rng.uniform(0.8, 1.6), 0.5, False)
+            x += rng.uniform(3, 8)
+    # Масляные пятна и грязь на мостовой
+    for _ in range(70):
+        L.decal("oil", rng.uniform(X0, X1), rng.uniform(-3.8, 3.8), 0.0, rng.uniform(0, 360),
+                rng.uniform(0.6, 1.8), rng.uniform(0.5, 1.4), 0.5, False)
+    for _ in range(40):
+        L.decal("mud", rng.uniform(X0, X1), rng.uniform(-4.2, 4.2), 0.0, rng.uniform(0, 360),
+                rng.uniform(1.5, 3.5), rng.uniform(1.0, 2.5), 0.5, False)
+    for _ in range(50):
+        L.decal("litter", rng.uniform(X0, X1), rng.uniform(-6.5, 6.5), 0.1, rng.uniform(0, 360), 1.2, 1.2, 0.5, False)
+    # Дворы: деревья, кусты, бурьян вдоль стен, грязь
+    for sgn in (1, -1):
+        lo, hi = sorted((sgn * y_back1, sgn * y_row2))
+        for _ in range(9):
+            L.prop("tree_small_02", rng.uniform(X0 + 8, X1 - 8), rng.uniform(lo + 3, hi - 3), 0.0, rng.uniform(0, 360))
+        for _ in range(4):
+            L.prop("shrub_02", rng.uniform(X0 + 8, X1 - 8), rng.choice((lo + 1.6, hi - 1.6)), 0.0, rng.choice((0, 180)))
+        for _ in range(3):
+            L.prop("dead_tree_trunk", rng.uniform(X0 + 8, X1 - 8), rng.uniform(lo + 4, hi - 4), 0.0, rng.uniform(0, 360))
+        for y_wall, face in ((lo + 0.35, 0), (hi - 0.35, 180)):
+            x = X0 + 4
+            while x < X1 - 6:
+                if rng.random() < 0.55:
+                    L.prop(rng.choice(("grass_medium_01", "grass_medium_02", "nettle_plant", "weed_plant_02",
+                                       "shrub_01", "shrub_03", "dandelion_01")), x, y_wall, 0.0, face)
+                x += rng.uniform(4, 9)
+        for _ in range(70):
+            L.decal("mud", rng.uniform(X0, X1), rng.uniform(lo, hi), 0.0, rng.uniform(0, 360),
+                    rng.uniform(2, 5), rng.uniform(1.5, 4), 0.6, False)
+        for _ in range(60):
+            L.decal("leaves", rng.uniform(X0, X1), rng.uniform(lo, hi), 0.0, rng.uniform(0, 360),
+                    rng.uniform(1.5, 3), rng.uniform(1.2, 2.5), 0.5, False)
+        for _ in range(4):
+            L.prop("ladder_sectioned_01", rng.uniform(X0 + 8, X1 - 8), lo + 0.4, 0.0, 0)
+    # проходы во двор: грязь и листья
+    for g0, g1 in north_gaps:
+        for _ in range(5):
+            L.decal("mud", rng.uniform(g0, g1), rng.uniform(FRONT, y_back1), 0.0, rng.uniform(0, 360), 2.5, 2.0, 0.6, False)
 
 
 def city(seed=11):
@@ -356,21 +474,22 @@ def city(seed=11):
     south_gaps = [(-23.0, -17.0), (87.0, 93.0)]
 
     # Первый ряд — главный проезд
-    row(L, rng, X0, X1, FRONT, +1, (ROW1_D, ROW1_D), (3, 5), north_gaps)
-    row(L, rng, X0, X1, -FRONT, -1, (ROW1_D, ROW1_D), (3, 5), south_gaps)
+    row(L, rng, X0, X1, FRONT, +1, (ROW1_D, ROW1_D), (3, 5), north_gaps, gz=0.12)
+    row(L, rng, X0, X1, -FRONT, -1, (ROW1_D, ROW1_D), (3, 5), south_gaps, gz=0.12)
     # Второй ряд — фасадами во двор и выше; третий — силуэт на горизонте
     row(L, rng, X0, X1, y_row2, +1, (6, 8), (4, 6), lamps=False)
     row(L, rng, X0, X1, -y_row2, -1, (6, 8), (4, 6), lamps=False)
     y_row3 = y_row2 + 8 * MOD + 14
-    row(L, rng, X0 - 30, X1 + 30, y_row3, +1, (6, 8), (5, 7), garages=False, lamps=False)
-    row(L, rng, X0 - 30, X1 + 30, -y_row3, -1, (6, 8), (5, 7), garages=False, lamps=False)
+    row(L, rng, X0 - 30, X1 + 30, y_row3, +1, (6, 8), (5, 7), garages=False, lamps=False, lit=0.3)
+    row(L, rng, X0 - 30, X1 + 30, -y_row3, -1, (6, 8), (5, 7), garages=False, lamps=False, lit=0.3)
 
     # Проезды во двор: гравий; на южной стороне ворота с сеткой
     for g0, g1 in north_gaps:
         L.box("yard", g0, FRONT, -0.05, g1, y_back1, 0.0)
     for g0, g1 in south_gaps:
         L.box("yard", g0, -y_back1, -0.05, g1, -FRONT, 0.0)
-        fence(L, g0 + 0.1, -FRONT - 0.5, 0, (g1 - g0) - 0.2, gate_at=1)
+        L.prop("large_iron_gate", g0 + 1.5, -FRONT - 0.3, 0.0, 0)
+        L.prop("large_iron_gate", g0 + 4.5, -FRONT - 0.3, 0.0, 0)
     # Дворы: гравий, мусор, машины под чехлом, стеллажи, прожекторы
     for sgn in (1, -1):
         y0, y1 = sgn * y_back1, sgn * y_row2
@@ -379,8 +498,13 @@ def city(seed=11):
         while x < X1 - 10:
             ym = (y0 + y1) / 2 + rng.uniform(-5, 5)
             roll = rng.random()
-            if roll < 0.35:
+            if roll < 0.3:
                 yard_clutter(L, rng, x, ym, 2.2)
+            elif roll < 0.35:
+                L.prop("barrel_stove", x, ym, 0.0, rng.uniform(0, 360))
+                L.light(x, ym, 1.1, (1.0, 0.45, 0.15), 2.5, 7.0, True)
+                for j in range(3):
+                    L.prop("wooden_crate_01", x + rng.uniform(-1.5, 1.5), ym + rng.uniform(1, 2), 0.0, rng.uniform(0, 360))
             elif roll < 0.55:
                 L.prop("covered_car", x, ym, 0.0, rng.choice((0, 180)) + rng.uniform(-8, 8))
             elif roll < 0.65:
@@ -422,6 +546,8 @@ def city(seed=11):
             L.cable(t[1], (x + rng.uniform(-6, 6), FRONT - 0.05, rng.uniform(7.5, 10.0)), 0.8)
     for _ in range(10):
         L.prop("water_manhole_cover", rng.uniform(X0, X1), rng.uniform(-2.5, 2.5), 0.01, 0)
+
+    environment(L, rng, y_back1, y_row2, north_gaps, south_gaps)
 
     # Маршрут камеры: проезд, поворот во двор, двор, обратно на улицу, к котельной и вверх вдоль трубы
     pts = [(-138, 0.5, 1.7, -110, 0.0, 2.0), (-110, -1.2, 1.8, -80, 0.5, 2.2), (-80, 1.0, 2.0, -62, 6.0, 2.4),

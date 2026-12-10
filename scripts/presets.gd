@@ -5,32 +5,32 @@ const ALL := {
 	"medium": {
 		"name": "1080p Средний", "render_height": 1080, "shadow_size": 4096, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": false, "ssr": false, "sdfgi": false, "volumetric_fog": true,
-		"lights": 60, "light_shadows": 0, "density": 0.6, "rt_rays": 1, "lod_threshold": 2.0,
+		"lights": 60, "light_shadows": 0, "density": 0.6, "rt_rays": 1, "debris": 3000, "decals": 0.5, "pom": 12, "smoke": 0.5, "lod_threshold": 2.0,
 	},
 	"high": {
 		"name": "1080p Высокий", "render_height": 1080, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
-		"lights": 120, "light_shadows": 8, "density": 1.0, "rt_rays": 2, "lod_threshold": 1.0,
+		"lights": 120, "light_shadows": 8, "density": 1.0, "rt_rays": 2, "debris": 8000, "decals": 1.0, "pom": 24, "smoke": 1.0, "lod_threshold": 1.0,
 	},
 	"ultra": {
 		"name": "1440p Ультра", "render_height": 1440, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
-		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 4, "lod_threshold": 0.5,
+		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 4, "debris": 20000, "decals": 1.0, "pom": 32, "smoke": 1.5, "lod_threshold": 0.5,
 	},
 	"4k": {
 		"name": "4K Оптимизированный", "render_height": 2160, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
-		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 2, "lod_threshold": 0.5,
+		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 2, "debris": 20000, "decals": 1.0, "pom": 32, "smoke": 1.5, "lod_threshold": 0.5,
 	},
 	"8k": {
 		"name": "8K Оптимизированный", "render_height": 4320, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
-		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "lod_threshold": 0.5,
+		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "debris": 30000, "decals": 1.0, "pom": 32, "smoke": 1.5, "lod_threshold": 0.5,
 	},
 	"extreme": {
 		"name": "8K Экстрим · 16 ГБ", "render_height": 4320, "shadow_size": 8192, "msaa": Viewport.MSAA_DISABLED, "taa": true,
 		"ssao": true, "ssil": true, "ssr": true, "sdfgi": true, "volumetric_fog": true,
-		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "lod_threshold": 0.5, "vram_gb": 12.0,
+		"lights": 180, "light_shadows": 16, "density": 1.0, "rt_rays": 1, "debris": 60000, "decals": 1.0, "pom": 48, "smoke": 2.0, "lod_threshold": 0.5, "vram_gb": 12.0,
 	},
 }
 
