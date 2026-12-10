@@ -3,6 +3,9 @@ name: measure
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   GODOT: "4.7"
 
@@ -42,7 +45,9 @@ jobs:
         run: godot --headless --path . --import 2>&1 | tail -3
       - name: Measure
         run: godot --headless --path . --script tools/measure.gd -- $PWD/measure.json 2>&1 | tail -5
-      - uses: actions/upload-artifact@v4
-        with:
-          name: measure
-          path: measure.json
+      - name: Publish to branch measure-data
+        run: |
+          git config user.name "github-actions" && git config user.email "actions@github.com"
+          cp measure.json /tmp/measure.json
+          git checkout --orphan measure-data && git rm -rfq --cached . && git clean -fdq -e .godot -e assets
+          cp /tmp/measure.json measure.json && git add measure.json && git commit -qm "measure" && git push -f origin measure-data
