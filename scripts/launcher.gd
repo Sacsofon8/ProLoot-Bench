@@ -195,7 +195,7 @@ func _result_panel() -> Control:
 		["0.1% low", "%.1f" % float(d.get("fps_01low", 0))],
 		["Пресет", str(d.get("preset", ""))],
 		["API", str(d.get("api", ""))],
-		["Лучи", "да" if d.get("rt", false) else "нет"],
+		["Лучи", "да" if d.get("rt", false) else ("нет — " + str(d.get("rt_status", "")) if d.get("rt_requested", false) else "выключены")],
 		["Частицы", "%d" % int(d.get("particles", 0))],
 		["Видеокарта", str(d.get("adapter", ""))],
 	]

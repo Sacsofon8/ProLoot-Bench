@@ -60,6 +60,15 @@ func _ready() -> void:
 	if user_args.is_empty() or opts.launcher_result != "":
 		_show_launcher()
 		return
+	# Лучи есть только на Vulkan: если тест запросили с лучами на другом API, перезапускаемся на Vulkan
+	if opts.rt and RenderingServer.get_current_rendering_driver_name() != "vulkan" and not OS.has_feature("editor"):
+		var args := PackedStringArray(["--rendering-driver", "vulkan", "--"])
+		args.append_array(OS.get_cmdline_user_args())
+		print("bench: лучи работают только на Vulkan — перезапуск с Vulkan")
+		OS.create_process(OS.get_executable_path(), args)
+		finished = true
+		get_tree().quit()
+		return
 	preset = Presets.get_preset(opts.preset)
 	_setup_window()
 	city = City.new()
@@ -154,8 +163,18 @@ func _parse_args() -> void:
 func _setup_window() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	if opts.windowed:
+		# Окно не больше экрана: окно крупнее монитора роняет DirectX 12 на создании swapchain.
+		# Нужное разрешение отрисовки всё равно получается через масштаб 3D ниже.
+		var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+		var sz: Vector2i = opts.size
+		if usable.size.x > 0 and (sz.x > usable.size.x or sz.y > usable.size.y):
+			var k := minf(float(usable.size.x) / sz.x, float(usable.size.y) / sz.y)
+			sz = Vector2i(int(sz.x * k), int(sz.y * k))
+			print("bench: окно %s больше экрана, уменьшено до %s" % [opts.size, sz])
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-		DisplayServer.window_set_size(opts.size)
+		DisplayServer.window_set_size(sz)
+		DisplayServer.window_set_position(usable.position + (usable.size - sz) / 2)
+		opts.size = sz
 	else:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
 	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_HIDDEN)
@@ -342,9 +361,14 @@ func _process(_delta: float) -> void:
 	if overlay != null and elapsed - overlay_t >= 0.25:
 		var fps := window_frames / maxf(0.001, elapsed - overlay_t)
 		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1073741824.0
-		var rt_on: bool = rt != null and rt.supported
+		var rt_on: bool = rt != null and rt.active
+		var rt_txt := ""
+		if rt_on:
+			rt_txt = " · трассировка лучей"
+		elif opts.rt and (rt == null or not rt.supported):
+			rt_txt = " · лучи недоступны: " + (rt.status if rt != null else "нет данных")
 		overlay.text = "ProLoot Bench · %s%s\n%.0f FPS   %.1f мс\n%s\nВидеопамять: %.1f ГБ\nОбъектов в кадре: %d" % [
-			RenderingServer.get_current_rendering_driver_name(), " · трассировка лучей" if rt_on else "",
+			RenderingServer.get_current_rendering_driver_name(), rt_txt,
 			fps, 1000.0 / maxf(fps, 0.001),
 			RenderingServer.get_video_adapter_name(), vram,
 			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)]
@@ -398,7 +422,8 @@ func _finish(aborted: bool) -> void:
 		"vendor": RenderingServer.get_video_adapter_vendor(), "preset": opts.preset,
 		"render_height": preset.render_height, "aborted": aborted, "frames": times.size(),
 		"particles": fx.count,
-		"rt": opts.rt and rt != null and rt.supported, "rt_status": rt.status if rt != null else "",
+		"rt": rt != null and rt.active, "rt_requested": opts.rt,
+		"rt_status": rt.status if rt != null else ("не включены" if not opts.rt else "нет данных"),
 		"vram_used_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
 	}
 	if times.size() > 0:

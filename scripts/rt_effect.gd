@@ -20,6 +20,8 @@ var light_data := PackedFloat32Array()   # по 8 чисел на фонарь: 
 var shadow_rays := 1
 
 var supported := false
+## Лучи реально считаются: структуры собраны и шейдер работает
+var active := false
 var status := "нет данных"
 var instance_count := 0
 
@@ -44,10 +46,18 @@ func _init() -> void:
 	access_resolved_color = false
 	access_resolved_depth = false
 	var rd := RenderingServer.get_rendering_device()
-	supported = rd != null and RenderingServer.get_current_rendering_driver_name() == "vulkan" \
-		and rd.has_feature(RenderingDevice.SUPPORTS_RAY_QUERY)
+	var driver := RenderingServer.get_current_rendering_driver_name()
+	if rd == null:
+		status = "нет RenderingDevice (режим совместимости)"
+	elif driver != "vulkan":
+		status = "API %s — лучи работают только на Vulkan" % driver
+	elif not rd.has_feature(RenderingDevice.SUPPORTS_RAY_QUERY):
+		status = "видеокарта или драйвер Vulkan без ray query (%s)" % RenderingServer.get_video_adapter_name()
+	else:
+		supported = true
+		status = "включены"
 	enabled = supported
-	status = "готово к сборке" if supported else "видеокарта или API без ray query"
+	print("bench: лучи — ", status)
 
 
 func set_scene(meshes: Array, instances: Array) -> void:
@@ -69,11 +79,13 @@ func _build() -> void:
 	var sf := load(SHADER) as RDShaderFile
 	if sf == null:
 		status = "нет шейдера"
+		supported = false
 		return
 	var spirv := sf.get_spirv()
 	if spirv.compile_error_compute != "":
 		status = "ошибка шейдера: " + spirv.compile_error_compute
 		push_error(status)
+		supported = false
 		return
 	_shader = _rd.shader_create_from_spirv(spirv)
 	_pipeline = _rd.compute_pipeline_create(_shader)
@@ -127,6 +139,7 @@ func _build() -> void:
 		inst_list.append(ai)
 	if inst_list.is_empty():
 		status = "нет геометрии"
+		supported = false
 		return
 	_tlas = _rd.tlas_create(inst_list.size(), RenderingDevice.ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT)
 	_rd.tlas_build(_tlas, inst_list)
@@ -138,7 +151,8 @@ func _build() -> void:
 	_lights_buf = _rd.storage_buffer_create(light_data.size() * 4, light_data.to_byte_array())
 	_owned.append_array([_albedo_buf, _params_buf, _lights_buf])
 	instance_count = inst_list.size()
-	status = "сетки %d, экземпляры %d" % [_meshes.size(), inst_list.size()]
+	status = "включены: сетки %d, экземпляры %d" % [_meshes.size(), inst_list.size()]
+	active = true
 	_meshes.clear()
 	_instances.clear()
 

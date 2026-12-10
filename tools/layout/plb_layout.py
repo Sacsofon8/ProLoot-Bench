@@ -67,6 +67,36 @@ class Layout:
         self.windows = []     # освещённые окна: [x, y, z, поворот, тон 0 — тёплый, 1 — холодный, яркость]
         self.decals = []      # [вид, x, y, z, поворот, ширина, высота, глубина, на стене 1/0]
         self.camera = []
+        self.footprints = []  # корпуса: [x0, y0, x1, y1, высота]
+
+    def covered(self, x, y, z, r, depth=0.6):
+        """Точка на стене закрыта соседним корпусом: в шаге наружу от стены стоит другой корпус выше неё."""
+        ox, oy = rot2(0.0, -depth, r)
+        qx, qy = x + ox, y + oy
+        for x0, y0, x1, y1, h in self.footprints:
+            if x0 < qx < x1 and y0 < qy < y1 and z < h + 0.3:
+                return True
+        return False
+
+    def cull_hidden(self):
+        """Навесные предметы и окна на общих стенах соседних корпусов: убрать, иначе они торчат из соседа
+        или висят над его крышей."""
+        dropped = []
+        for asset in ("exterior_aircon_unit", "power_box_01", "utility_box_02", "security_camera_02",
+                      "industrial_wall_lamp", "industrial_caged_sconce", "street_lamp_02"):
+            a = self.props.get(asset, [])
+            keep = []
+            for i in range(0, len(a), 4):
+                if not self.covered(a[i], a[i + 1], a[i + 2] + 0.3, a[i + 3]):
+                    keep.extend(a[i:i + 4])
+                else:
+                    dropped.append((a[i], a[i + 1], a[i + 2]))
+            self.props[asset] = keep
+        # свет убранных фонарей
+        self.lights = [l for l in self.lights
+                       if not any(math.hypot(l[0] - x, l[1] - y) < 1.2 and -0.6 < l[2] - z < 1.5 for x, y, z in dropped)]
+        self.windows = [w for w in self.windows if not self.covered(w[0], w[1], w[2] + 1.5, w[3])]
+        self.decals = [d for d in self.decals if not d[8] or not self.covered(d[1], d[2], d[3], d[4])]
 
     def piece(self, kit, name, x, y, z, r):
         if kit in PIECES and name not in PIECES[kit]:
@@ -237,6 +267,9 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
     c = [F.at(px, py) for px, py in ((0.3, 0.3), (W - 0.3, D - 0.3))]   # плита внутри парапета
     top_z = floors * FLOOR
     L.box("roof", c[0][0], c[0][1], top_z - 0.3, c[1][0], c[1][1], top_z + 0.05)
+    fp = [F.at(px, py) for px, py in ((0.0, 0.0), (W, D))]
+    L.footprints.append([min(fp[0][0], fp[1][0]) + 0.05, min(fp[0][1], fp[1][1]) + 0.05,
+                         max(fp[0][0], fp[1][0]) - 0.05, max(fp[0][1], fp[1][1]) - 0.05, top_z])
     ci = [F.at(px, py) for px, py in ((0.9, 0.9), (W - 0.9, D - 0.9))]
     L.box("interior", ci[0][0], ci[0][1], 0.0, ci[1][0], ci[1][1], top_z - 0.3)
     # На крыше стоят только электрощиты; кондиционеры висят на стенах
@@ -251,10 +284,16 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
 def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
     """Навесные предметы и следы времени на фасаде: фонари над дверями, кондиционеры на глухих стенах,
     водостоки по пилястрам, кронштейновые фонари, камеры; свет в части окон; копоть, сырость и потёки."""
+    # Плоскость стены — y = 0 детали; плафон бра и лампа крепятся к ней задней стенкой.
+    # Между фонарями над соседними дверями не меньше 5 м, иначе они висят парами.
+    lamps_at = []
     for (x, y, z, r) in s["doors"]:
-        if rng.random() < 0.8:
-            lamp, oy_, lz = (("industrial_wall_lamp", -0.02, 3.35) if rng.random() < 0.6
-                             else ("industrial_caged_sconce", -0.07, 3.1))
+        if rng.random() < 0.8 and all(math.hypot(x - a, y - b) > 5.0 for a, b in lamps_at):
+            lamps_at.append((x, y))
+            # карниз над первым этажом занимает 3.0…3.15 м: светильник целиком выше него, на сплошной кладке
+            # под окнами второго этажа (проёмы начинаются с 3.59 м)
+            lamp, oy_, lz = (("industrial_wall_lamp", -0.02, 3.4) if rng.random() < 0.6
+                             else ("industrial_caged_sconce", -0.01, 3.27))
             ox, oy = rot2(0.0, oy_, r)
             L.prop(lamp, x + ox, y + oy, lz, r)
             lx, ly = rot2(0.0, -0.5, r)
@@ -270,9 +309,11 @@ def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
             L.prop(rng.choice(("hand_truck", "industrial_storage_cart", "wooden_ladder")), x + cx, y + cy, gz,
                    r + rng.uniform(-15, 15))
         L.decal("mud", *rot2_add(x, y, 0.0, -1.2, r), gz, r + rng.uniform(0, 360), 2.4, 2.4, 0.6, False)
+    aircons = []
     for (x, y, z, r) in s["blank"]:
         roll = rng.random()
-        if roll < 0.22:
+        if roll < 0.22 and all(math.dist((x, y, z), a) > 7.0 for a in aircons):
+            aircons.append((x, y, z))
             ox, oy = rot2(rng.uniform(-0.6, 0.6), -0.23, r)
             az = z + rng.uniform(0.9, 1.6)
             L.prop("exterior_aircon_unit", x + ox, y + oy, az, r)
@@ -283,26 +324,36 @@ def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
                 L.prop("power_box_01", x + ox, y + oy, 1.5, r)
             else:
                 L.prop("utility_box_02", *rot2_add(x, y, 0.0, -0.24, r), gz, r)
-    for (x, y, z, r) in s["piers"]:
+    # Пилястры — единственная сплошная кладка по всей высоте фасада: уличные фонари, водостоки и камеры
+    # вешаем на них, а не на модули с окнами (там кронштейн висел бы перед стеклом).
+    # Лицевая грань пилястры выступает на 8 см.
+    used = s.setdefault("used_piers", set())
+    piers = s["piers"]
+    if street_lamps:
+        for i in range(2, len(piers) - 1, 4):
+            x, y, z, r = piers[i]
+            used.add(i)
+            ox, oy = rot2(0.0, -0.09, r)
+            L.prop("street_lamp_02", x + ox, y + oy, 5.2, r)
+            lx, ly = rot2(0.0, -0.75, r)
+            L.light(x + lx, y + ly, 5.4, SODIUM, 5.0, 16.0, True)
+    for i, (x, y, z, r) in enumerate(piers):
+        if i in used:
+            continue
         if rng.random() < 0.14:
+            used.add(i)
             downpipe(L, x, y, r, s["top"])
             L.decal("streak", x, y, s["top"] * 0.5, r, 0.9, s["top"], 0.6, True)
         elif rng.random() < 0.08:
-            ox, oy = rot2(0.0, -0.02, r)
+            used.add(i)
+            ox, oy = rot2(0.0, -0.1, r)
             L.prop("security_camera_02", x + ox, y + oy, 4.6, r + rng.choice((-30, 30)))
-    if street_lamps:
-        for i, (x, y, z, r) in enumerate(s["front"]):
-            if z == 0.0 and i % 4 == 1:
-                ox, oy = rot2(0.0, -0.02, r)
-                L.prop("street_lamp_02", x + ox, y + oy, 5.2, r)
-                lx, ly = rot2(0.0, -0.75, r)
-                L.light(x + lx, y + ly, 5.4, SODIUM, 5.0, 16.0, True)
     # Дворовый фасад: лампы над чёрными ходами, чтобы двор не проваливался в темноту
     for i, (x, y, z, r) in enumerate(s["back"]):
         if i % 3 == 1:
             lamp = "industrial_wall_lamp" if rng.random() < 0.5 else "industrial_caged_sconce"
-            ox, oy = rot2(0.0, -0.02 if lamp == "industrial_wall_lamp" else -0.07, r)
-            L.prop(lamp, x + ox, y + oy, 3.3, r)
+            ox, oy = rot2(0.0, -0.02 if lamp == "industrial_wall_lamp" else -0.01, r)
+            L.prop(lamp, x + ox, y + oy, 3.4 if lamp == "industrial_wall_lamp" else 3.27, r)
             lx, ly = rot2(0.0, -0.6, r)
             L.light(x + lx, y + ly, 3.0, (1.0, 0.8, 0.55) if i % 2 else COOL, 2.4, 12.0, True)
     # Свет в окнах: тёплые конторы и холодные цеха, часть окон тёмная
@@ -382,6 +433,7 @@ def row(L, rng, x_from, x_to, y_front, side, d_range, fl_range, gaps=(), garages
         x = g1
     segs.append((x, x_to))
     prev = None
+    all_spots = []
     for s0, s1 in segs:
         x = s0
         while s1 - x >= 4 * MOD - 0.01:
@@ -399,7 +451,9 @@ def row(L, rng, x_from, x_to, y_front, side, d_range, fl_range, gaps=(), garages
             else:
                 sp = building(L, x + w * MOD, y_front, 180, w, d, floors, rng, garages)
             decorate(L, sp, rng, street_lamps=lamps, lit=lit, gz=gz)
+            all_spots.append(sp)
             x += w * MOD
+    return all_spots
 
 
 def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
@@ -413,12 +467,16 @@ def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
     # Тротуары: урны, гидранты, сорняки в щелях у стен
     for sgn in (1, -1):
         x = X0 + 12
+        last_hydrant = -1e9
         while x < X1 - 6:
             roll = rng.random()
+            if 0.18 <= roll < 0.26 and x - last_hydrant < 45.0:
+                roll = 0.3                    # гидранты не чаще чем через 45 м
             if roll < 0.18:
                 L.prop("metal_trash_can", x, sgn * (FRONT - 0.45), 0.12, 0 if sgn > 0 else 180)
             elif roll < 0.26:
                 L.prop("fire_hydrant", x, sgn * (STREET_HALF + 0.55), 0.12, 180 if sgn > 0 else 0)
+                last_hydrant = x
             elif roll < 0.4:
                 L.prop(rng.choice(("weed_plant_02", "nettle_plant", "grass_medium_02", "shrub_04")),
                        x, sgn * (FRONT - 0.18), 0.12, 0 if sgn > 0 else 180)
@@ -473,9 +531,15 @@ def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
         L.prop("concrete_road_barrier_02", 66 + j * 1.6, STREET_HALF - 0.45, 0.0, 0)
     # проходы во двор: лампы на стенах арки, грязь и листья
     for g0, g1 in north_gaps:
+        # стена прохода — торец корпуса слева; ряд набирается модулями по 3 м, поэтому торец может стоять
+        # левее края прохода — берём его настоящее положение
         for ym in (FRONT + 5.0, FRONT + 13.0):
-            L.prop("industrial_caged_sconce", g0 + 0.07, ym, 3.1, 90)
-            L.light(g0 + 0.7, ym, 2.9, (1.0, 0.78, 0.5), 3.0, 11.0, True)
+            walls = [f[2] + 0.05 for f in L.footprints if g0 - 3.5 < f[2] < g0 + 0.5 and f[1] < ym < f[3]]
+            if not walls:
+                continue
+            wx = max(walls)
+            L.prop("industrial_caged_sconce", wx + 0.01, ym, 3.27, 90)
+            L.light(wx + 0.7, ym, 2.9, (1.0, 0.78, 0.5), 3.0, 11.0, True)
         for _ in range(5):
             L.decal("mud", rng.uniform(g0, g1), rng.uniform(FRONT, y_back1), 0.0, rng.uniform(0, 360), 2.5, 2.0, 0.6, False)
 
@@ -525,7 +589,7 @@ def city(seed=11):
     south_gaps = [(-23.0, -17.0), (87.0, 93.0)]
 
     # Первый ряд — главный проезд
-    row(L, rng, X0, X1, FRONT, +1, (ROW1_D, ROW1_D), (3, 5), north_gaps, gz=0.12)
+    north = row(L, rng, X0, X1, FRONT, +1, (ROW1_D, ROW1_D), (3, 5), north_gaps, gz=0.12)
     row(L, rng, X0, X1, -FRONT, -1, (ROW1_D, ROW1_D), (3, 5), south_gaps, gz=0.12)
     # Второй ряд — фасадами во двор и выше; третий — силуэт на горизонте
     row(L, rng, X0, X1, y_row2, +1, (6, 8), (4, 6), lamps=False)
@@ -591,14 +655,29 @@ def city(seed=11):
     for a, b in zip(tops, tops[1:]):
         L.cable(a[0], b[0], 0.55)
         L.cable(a[1], b[1], 0.55)
+    # Ввод в корпус: провод через проезд к распределительной коробке на пилястре северного фасада
+    free_piers = []
+    for sp in north:
+        for i, p in enumerate(sp["piers"]):
+            if i not in sp.get("used_piers", set()) and sp["top"] >= 9.0:
+                free_piers.append(p)
     for i, t in enumerate(tops):
-        if i % 2 == 1:
+        if i % 2 == 1 and free_piers:
             x, y, z = t[1]
-            L.cable(t[1], (x + rng.uniform(-6, 6), FRONT - 0.05, rng.uniform(7.5, 10.0)), 0.8)
+            px, py, _, _ = min(free_piers, key=lambda p: abs(p[0] - x - 3.0))
+            if abs(px - x) > 10.0:
+                continue
+            free_piers = [p for p in free_piers if abs(p[0] - px) > 0.5]
+            # коробка 30 × 40 × 15 см на лицевой грани пилястры (выступ 8 см), провод входит сверху
+            bz = 6.4
+            L.box("jbox", px - 0.15, py - 0.23, bz - 0.2, px + 0.15, py - 0.08, bz + 0.2)
+            L.box("jbox", px - 0.02, py - 0.17, bz + 0.2, px + 0.02, py - 0.13, bz + 0.32)
+            L.cable(t[1], (px, py - 0.15, bz + 0.32), 0.8)
     for _ in range(10):
         L.prop("water_manhole_cover", rng.uniform(X0, X1), rng.uniform(-2.5, 2.5), 0.01, 0)
 
     environment(L, rng, y_back1, y_row2, north_gaps, south_gaps)
+    L.cull_hidden()
     far_city(L, rng)
 
     # Маршрут камеры: проезд, поворот во двор, двор, обратно на улицу, к котельной и вверх вдоль трубы

@@ -11,7 +11,22 @@ const ROOT := "res://assets/polyhaven/"
 const HDRI := "twilight_sunset"
 const CELL := 40.0
 ## Светильники не должны отбрасывать тень от собственного источника света
-const NO_SHADOW := ["street_lamp_02", "industrial_wall_lamp", "flood_lights"]
+const NO_SHADOW := ["street_lamp_02", "industrial_wall_lamp", "industrial_caged_sconce", "flood_lights"]
+## Растения ставим кустиком из трёх вариантов
+const CLUMPS := ["dandelion_01", "grass_medium_01", "grass_medium_02", "nettle_plant", "shrub_03", "weed_plant_02"]
+## Файлы Poly Haven, где рядом лежат несколько вариантов предмета (новый и ржавый гидрант, кусты разной высоты).
+## На каждое место ставим один вариант, сдвинутый в начало координат, иначе предметы стоят парами.
+## Пустой список — варианты находятся сами по разрывам вдоль X; иначе — префиксы имён узлов для каждого варианта.
+const VARIANTS := {
+	"fire_hydrant": [], "exterior_aircon_unit": [], "metal_trash_can": [], "old_military_crate": [],
+	"dandelion_01": [], "grass_medium_01": [], "grass_medium_02": [], "nettle_plant": [], "shrub_03": [],
+	"weed_plant_02": [],
+	# набор деталей бра: берём готовый плафон в клетке, остальные детали разложены рядом для сборки
+	"industrial_caged_sconce": [["industrial_caged_sconce_c"]],
+	# набор прожекторов: только прожекторы на стойках
+	"flood_lights": [["flood_lights_standing_double_a"], ["flood_lights_standing_double_b"],
+		["flood_lights_standing_double_c"], ["flood_lights_standing_single"]],
+}
 
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
 ## Мокрая земля: [текстура, метров на повтор, глубина рельефа, доля луж, множитель шероховатости]
@@ -202,16 +217,94 @@ func _build_props(density: float) -> void:
 		if ps == null:
 			continue
 		var arr: Array = props[id]
+		var variants: Array = _variants(id, ps) if VARIANTS.has(id) else []
+		var clump: bool = id in CLUMPS
 		for i in range(0, arr.size(), 4):
 			if density < 1.0 and rng.randf() > density and id != "street_lamp_01":
 				continue
-			var n := ps.instantiate() as Node3D
-			n.transform = xform(arr[i], arr[i + 1], arr[i + 2], arr[i + 3])
-			if id in NO_SHADOW:
-				for g in n.find_children("*", "GeometryInstance3D", true, false):
-					(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(n)
-			stats.props += 1
+			var base := xform(arr[i], arr[i + 1], arr[i + 2], arr[i + 3])
+			# трава и сорняки — кустиком из нескольких вариантов вразброс, а не рядком, как в файле
+			var picks: Array = [int(absf(arr[i] * 7.31 + arr[i + 1] * 3.17))]
+			if clump and not variants.is_empty():
+				picks = [picks[0], picks[0] + 1, picks[0] + 2]
+			for k in picks.size():
+				var n := ps.instantiate() as Node3D
+				var t := base
+				if not variants.is_empty():
+					# вариант выбирается по месту: один и тот же в каждом прогоне
+					var v: Dictionary = variants[int(picks[k]) % variants.size()]
+					for c in n.find_children("*", "MeshInstance3D", true, false):
+						if not v.names.has(String(c.name)):
+							c.visible = false
+							c.queue_free()
+					if k > 0:
+						var a := float(picks[0] % 360) * 0.0174 + k * 2.4
+						t = t * Transform3D(Basis(Vector3.UP, a * 1.7), Vector3(cos(a), 0.0, sin(a)) * 0.35)
+					t = t * Transform3D(Basis(), -v.center)
+				n.transform = t
+				if id in NO_SHADOW:
+					for g in n.find_children("*", "GeometryInstance3D", true, false):
+						(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(n)
+				stats.props += 1
+
+
+## Варианты предмета в одном файле: [{names: {имя узла: true}, center: сдвиг к началу координат}]
+func _variants(id: String, ps: PackedScene) -> Array:
+	var inst := ps.instantiate()
+	var boxes := {}
+	var stack: Array = [[inst, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var e: Array = stack.pop_back()
+		var nd: Node = e[0]
+		var tr: Transform3D = e[1]
+		if nd is Node3D and nd != inst:
+			tr = tr * (nd as Node3D).transform
+		if nd is MeshInstance3D and (nd as MeshInstance3D).mesh != null:
+			boxes[String(nd.name)] = tr * (nd as MeshInstance3D).mesh.get_aabb()
+		for c in nd.get_children():
+			stack.append([c, tr])
+	inst.free()
+	var groups: Array = []
+	var spec: Array = VARIANTS[id]
+	if spec.is_empty():
+		# разрывы вдоль X: узлы, чьи отрезки по X перекрываются, — один вариант
+		var names := boxes.keys()
+		names.sort_custom(func(a, b): return boxes[a].position.x < boxes[b].position.x)
+		var cur: Array = []
+		var x1 := -INF
+		for nm in names:
+			var bb: AABB = boxes[nm]
+			if not cur.is_empty() and bb.position.x > x1 - 0.005:
+				groups.append(cur)
+				cur = []
+			cur.append(nm)
+			x1 = maxf(x1, bb.end.x) if cur.size() > 1 else bb.end.x
+		if not cur.is_empty():
+			groups.append(cur)
+	else:
+		for prefixes: Array in spec:
+			var g: Array = []
+			for nm in boxes:
+				for pf: String in prefixes:
+					if String(nm).begins_with(pf):
+						g.append(nm)
+						break
+			if not g.is_empty():
+				groups.append(g)
+	var out: Array = []
+	for g: Array in groups:
+		var bb: AABB = boxes[g[0]]
+		var names := {}
+		for nm in g:
+			bb = bb.merge(boxes[nm])
+			names[nm] = true
+		# по X — к центру варианта; по глубине Z не двигаем: у настенных предметов там плоскость стены
+		var c := Vector3(bb.get_center().x, 0.0, 0.0)
+		if spec.is_empty() and not id.begins_with("exterior"):
+			c.z = bb.get_center().z
+		out.append({"names": names, "center": c})
+	return out
 
 
 func _texture(id: String, kind: String) -> Texture2D:
@@ -274,6 +367,14 @@ func _box_material(name: String) -> Material:
 		fm.shader = preload("res://shaders/far_building.gdshader")
 		_materials[name] = fm
 		return fm
+	if name == "jbox":
+		# распределительная коробка на стене: крашеный металл
+		var jm := StandardMaterial3D.new()
+		jm.albedo_color = Color(0.3, 0.34, 0.31)
+		jm.metallic = 0.55
+		jm.roughness = 0.5
+		_materials[name] = jm
+		return jm
 	if name == "rail" or name == "groove":
 		var rm := StandardMaterial3D.new()
 		rm.albedo_color = Color(0.62, 0.6, 0.58) if name == "rail" else Color(0.03, 0.03, 0.03)
