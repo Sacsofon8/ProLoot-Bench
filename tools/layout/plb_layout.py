@@ -452,6 +452,15 @@ def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
                     rng.uniform(1.5, 3), rng.uniform(1.2, 2.5), 0.5, False)
         for _ in range(4):
             L.prop("ladder_sectioned_01", rng.uniform(X0 + 8, X1 - 8), lo + 0.4, 0.0, 0)
+        # бочки-печки, у которых грелись сторожа: огонь и дымок
+        for sx in (rng.uniform(-110, -70), rng.uniform(-30, 10), rng.uniform(50, 110)):
+            sy = (lo + hi) / 2 + rng.uniform(-4, 4)
+            L.prop("barrel_stove", sx, sy, 0.0, rng.uniform(0, 360))
+            L.light(sx, sy, 1.1, (1.0, 0.45, 0.15), 2.5, 7.0, True)
+            L.prop("old_military_crate", sx + 1.4, sy + 0.6, 0.0, rng.uniform(0, 360))
+    # ремонт тротуара: блоки и ограждение
+    for j in range(5):
+        L.prop("concrete_road_barrier_02", 66 + j * 1.6, STREET_HALF - 0.45, 0.0, 0)
     # проходы во двор: грязь и листья
     for g0, g1 in north_gaps:
         for _ in range(5):
