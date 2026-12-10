@@ -87,7 +87,7 @@ jobs:
           for at in 0.05 0.3 0.5 0.92; do
             timeout 600 xvfb-run -a -s "-screen 0 960x540x24" build/linux/ProLootBench.x86_64 \
               --rendering-driver vulkan -- --preset high --windowed --size 960x540 --render-height 540 \
-              --at $at --frames $([ "$at" = "0.05" ] && echo 24 || echo 12) --screenshot $PWD/shot-$at.png --out $PWD/result.json 2>&1 \
+              --at $at --frames 12 --screenshot $PWD/shot-$at.png --out $PWD/result.json 2>&1 \
               | grep -E "city:|bench:|ERROR" | head -8
           done
           timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" build/linux/ProLootBench.x86_64 \
