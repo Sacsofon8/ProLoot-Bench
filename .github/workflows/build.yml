@@ -71,6 +71,9 @@ jobs:
           time godot --headless --path . --import 2>&1 | grep -v -E "^\s*$|\[ *[0-9]+% \]" | tail -40
           du -sh .godot/imported
 
+      - name: Check RT shader
+        run: godot --headless --path . --script tools/check_shaders.gd 2>&1 | grep -E "check:|ERROR" | head -20
+
       - name: Export
         run: |
           mkdir -p build/windows build/linux build/macos

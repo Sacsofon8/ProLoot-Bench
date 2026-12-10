@@ -43,6 +43,8 @@ jobs:
           restore-keys: import-${{ env.GODOT }}-${{ hashFiles('assets/manifest.json', 'project.godot') }}-
       - name: Import
         run: godot --headless --path . --import 2>&1 | tail -3
+      - name: Check RT shader
+        run: godot --headless --path . --script tools/check_shaders.gd 2>&1 | grep -E "check:|ERROR" | head -20
       - name: Measure
         run: godot --headless --path . --script tools/measure.gd -- $PWD/measure.json 2>&1 | tail -5
       - name: Publish to branch measure-data
