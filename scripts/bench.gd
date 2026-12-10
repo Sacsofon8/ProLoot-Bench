@@ -217,25 +217,27 @@ func _setup_environment() -> void:
 	# Влажная дымка: объёмный туман рядом (ореолы фонарей, лучи в проходах) и воздушная перспектива вдали —
 	# дальние корпуса и трубы растворяются в цвете неба у горизонта
 	env.volumetric_fog_enabled = preset.volumetric_fog
-	env.volumetric_fog_density = 0.014
+	env.volumetric_fog_density = 0.006
 	env.volumetric_fog_albedo = Color(0.78, 0.8, 0.88)
 	env.volumetric_fog_emission = Color(0.012, 0.012, 0.02)
 	env.volumetric_fog_length = 260.0
 	env.volumetric_fog_detail_spread = 1.6
 	env.volumetric_fog_anisotropy = 0.55
-	env.volumetric_fog_ambient_inject = 0.35
+	env.volumetric_fog_ambient_inject = 0.12
 	env.volumetric_fog_sky_affect = 0.6
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color(0.36, 0.3, 0.42)
+	# дымка по глубине: вблизи воздух чистый, с 50 м даль уходит в цвет неба у горизонта
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 50.0
+	env.fog_depth_end = 520.0
+	env.fog_depth_curve = 1.6
+	env.fog_light_color = Color(0.34, 0.28, 0.38)
 	env.fog_light_energy = 1.0
-	env.fog_sun_scatter = 0.35
-	env.fog_density = 0.0035
-	env.fog_aerial_perspective = 0.75
-	env.fog_sky_affect = 0.35
-	env.fog_height = 14.0
-	env.fog_height_density = 0.05
+	env.fog_sun_scatter = 0.4
+	env.fog_density = 0.85
+	env.fog_aerial_perspective = 0.85
+	env.fog_sky_affect = 0.25
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.08
 	env.adjustment_contrast = 1.06
