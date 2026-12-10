@@ -15,7 +15,7 @@ void fragment() {
 	if (c.a < 0.5) {
 		discard;
 	}
-	ALBEDO = c.rgb * 0.8;
+	ALBEDO = c.rgb;
 	ROUGHNESS = 0.75;
 	BACKLIGHT = c.rgb * 0.35;
 }

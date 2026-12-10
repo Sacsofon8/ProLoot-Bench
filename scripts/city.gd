@@ -16,9 +16,9 @@ const NO_SHADOW := ["street_lamp_02", "industrial_wall_lamp", "flood_lights"]
 ## Материалы коробок из раскладки: текстура Poly Haven и масштаб узора (метров на повтор)
 ## Мокрая земля: [текстура, метров на повтор, глубина рельефа, доля луж, множитель шероховатости]
 const WET := {
-	"cobble": ["cobblestone_floor_08", 2.2, 0.06, 0.5, 1.0],
+	"cobble": ["cobblestone_floor_08", 2.2, 0.06, 0.4, 1.0],
 	"sidewalk": ["concrete_pavement", 3.0, 0.012, 0.35, 0.9],
-	"yard": ["gravel_concrete", 4.0, 0.03, 0.55, 1.0],
+	"yard": ["gravel_concrete", 4.0, 0.03, 0.4, 1.0],
 	"ground": ["dirty_concrete", 6.0, 0.02, 0.4, 1.0],
 }
 const WET_SHADER := preload("res://shaders/wet_ground.gdshader")
@@ -223,9 +223,9 @@ func _box_material(name: String) -> Material:
 		return _materials[name]
 	if name == "rail" or name == "groove":
 		var rm := StandardMaterial3D.new()
-		rm.albedo_color = Color(0.32, 0.3, 0.28) if name == "rail" else Color(0.02, 0.02, 0.02)
-		rm.metallic = 1.0 if name == "rail" else 0.0
-		rm.roughness = 0.28 if name == "rail" else 0.15
+		rm.albedo_color = Color(0.62, 0.6, 0.58) if name == "rail" else Color(0.03, 0.03, 0.03)
+		rm.metallic = 0.9 if name == "rail" else 0.0
+		rm.roughness = 0.42 if name == "rail" else 0.12
 		_materials[name] = rm
 		return rm
 	var m := StandardMaterial3D.new()

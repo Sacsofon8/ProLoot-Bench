@@ -123,7 +123,7 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
     cornice = rng.choice(CORNICES)
     W, D = w * MOD, d * MOD
     F = Frame(ox, oy, rot)
-    spots = {"blank": [], "doors": [], "piers": [], "front": [], "win": [], "modules": []}
+    spots = {"blank": [], "doors": [], "piers": [], "front": [], "win": [], "modules": [], "back": []}
 
     def put(name, x, y, z, r):
         wx, wy = F.at(x, y)
@@ -196,6 +196,8 @@ def building(L, ox, oy, rot, w, d, floors, rng, garages=True):
                         spot("win", x, y, z, r)
                 if f == floors - 1:
                     spot("modules", x, y, z, r)
+                if f == 0 and si == 2:
+                    spot("back", x, y, z, r)
                 if f == 0:
                     dado = "dado_" + wall[5:] if wall.startswith("wall_door") else "dado_standard_standard_01"
                     if not put(dado, x, y, z, r):
@@ -295,6 +297,14 @@ def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
                 L.prop("street_lamp_02", x + ox, y + oy, 5.2, r)
                 lx, ly = rot2(0.0, -0.75, r)
                 L.light(x + lx, y + ly, 5.4, SODIUM, 5.0, 16.0, True)
+    # Дворовый фасад: лампы над чёрными ходами, чтобы двор не проваливался в темноту
+    for i, (x, y, z, r) in enumerate(s["back"]):
+        if i % 3 == 1:
+            lamp = "industrial_wall_lamp" if rng.random() < 0.5 else "industrial_caged_sconce"
+            ox, oy = rot2(0.0, -0.02 if lamp == "industrial_wall_lamp" else -0.07, r)
+            L.prop(lamp, x + ox, y + oy, 3.3, r)
+            lx, ly = rot2(0.0, -0.6, r)
+            L.light(x + lx, y + ly, 3.0, (1.0, 0.8, 0.55) if i % 2 else COOL, 2.4, 12.0, False)
     # Свет в окнах: тёплые конторы и холодные цеха, часть окон тёмная
     for (x, y, z, r) in s["win"]:
         if rng.random() < lit:

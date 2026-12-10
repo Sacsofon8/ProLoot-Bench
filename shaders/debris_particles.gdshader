@@ -37,6 +37,14 @@ void start() {
 		uint s = INDEX * 7919u + 17u;
 		vec3 r = vec3(hash(s), hash(s + 1u), hash(s + 2u));
 		vec3 p = area_min + r * area_size;
+		// 60 % — на проезде и тротуарах, остальное — во дворах за первым рядом корпусов
+		float zone = hash(s + 11u);
+		if (zone < 0.6) {
+			p.z = (r.z * 2.0 - 1.0) * 6.8;
+		} else {
+			float side = zone < 0.8 ? 1.0 : -1.0;
+			p.z = side * (25.5 + r.z * 19.0);
+		}
 		p.y = ground_at(p) + r.y * r.y * area_size.y;
 		float kind = hash(s + 3u);
 		float frame = kind < 0.74 ? floor(hash(s + 4u) * 10.0) : (kind < 0.96 ? 10.0 + floor(hash(s + 5u) * 4.0) : 14.0 + floor(hash(s + 6u) * 2.0));

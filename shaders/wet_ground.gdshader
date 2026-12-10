@@ -76,7 +76,7 @@ void fragment() {
 
 	// Мокрый материал темнее и глаже; в луже — тёмная вода с почти зеркальной поверхностью
 	albedo *= mix(1.0, 0.5, wet);
-	albedo = mix(albedo, albedo * water_tint * 4.0, water * 0.85);
+	albedo = mix(albedo, albedo * 0.45 + water_tint, water * 0.8);
 	float rough = arm.g * rough_mul;
 	rough = mix(rough, rough * 0.35, wet);
 	rough = mix(rough, 0.03, max(water, gaps * 0.6));

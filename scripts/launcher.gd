@@ -30,7 +30,9 @@ func setup(result_file: String) -> void:
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	position = Vector2.ZERO
+	size = get_viewport_rect().size
+	get_viewport().size_changed.connect(func(): size = get_viewport_rect().size)
 	var bg := ColorRect.new()
 	bg.color = BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -118,7 +120,7 @@ func _settings_panel() -> Control:
 	var ph := HBoxContainer.new()
 	particles = HSlider.new()
 	particles.min_value = 0
-	particles.max_value = 60000
+	particles.max_value = 80000
 	particles.step = 1000
 	particles.custom_minimum_size = Vector2(220, 0)
 	particles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -193,7 +195,7 @@ func _result_panel() -> Control:
 		["Пресет", str(d.get("preset", ""))],
 		["API", str(d.get("api", ""))],
 		["Лучи", "да" if d.get("rt", false) else "нет"],
-		["Частицы", str(d.get("particles", 0))],
+		["Частицы", "%d" % int(d.get("particles", 0))],
 		["Видеокарта", str(d.get("adapter", ""))],
 	]
 	for r in rows:
