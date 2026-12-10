@@ -1,0 +1,48 @@
+name: measure
+
+on:
+  workflow_dispatch:
+
+env:
+  GODOT: "4.7"
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Poly Haven assets
+        uses: actions/cache@v4
+        with:
+          path: assets/polyhaven
+          key: polyhaven-${{ hashFiles('assets/manifest.json') }}
+          restore-keys: polyhaven-
+      - name: Fetch assets
+        run: python3 tools/fetch_assets.py > /dev/null
+      - name: Cache Godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT }}-stable
+      - name: Godot
+        run: |
+          if [ ! -x ~/godot/Godot_v${GODOT}-stable_linux.x86_64 ]; then
+            mkdir -p ~/godot && cd ~/godot
+            curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/${GODOT}-stable/Godot_v${GODOT}-stable_linux.x86_64.zip && unzip -q g.zip && rm g.zip
+          fi
+          sudo ln -sf ~/godot/Godot_v${GODOT}-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Cache import
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: import-${{ env.GODOT }}-${{ hashFiles('assets/manifest.json', 'project.godot') }}-measure
+          restore-keys: import-${{ env.GODOT }}-${{ hashFiles('assets/manifest.json', 'project.godot') }}-
+      - name: Import
+        run: godot --headless --path . --import 2>&1 | tail -3
+      - name: Measure
+        run: godot --headless --path . --script tools/measure.gd -- $PWD/measure.json 2>&1 | tail -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measure
+          path: measure.json
