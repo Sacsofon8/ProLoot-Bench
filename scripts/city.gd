@@ -34,6 +34,9 @@ const BOX_MATERIALS := {
 var layout: Dictionary = {}
 var manifest: Dictionary = {}
 var pom_steps := 24
+var _shadow_lights: Array[OmniLight3D] = []
+var _max_shadows := 0
+var _wet_done := {}
 var stats := {"pieces": 0, "multimeshes": 0, "props": 0, "lights": 0, "missing": []}
 var _materials := {}
 
@@ -85,9 +88,52 @@ func _kit_meshes(id: String) -> Dictionary:
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D and n.mesh != null:
 			out[String(n.name)] = n.mesh
+			_dampen(n.mesh)
 		stack.append_array(n.get_children())
 	inst.free()
 	return out
+
+
+## После дождя стены и металл влажные: блеск сильнее, цвет чуть темнее. Стекло не трогаем.
+func _dampen(mesh: Mesh) -> void:
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i) as StandardMaterial3D
+		if m == null or _wet_done.has(m):
+			continue
+		_wet_done[m] = true
+		if m.resource_name.to_lower().contains("glass") or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			continue
+		m.roughness *= 0.72
+		m.albedo_color = m.albedo_color.darkened(0.12)
+
+
+## Пробы отражений вдоль проезда, в проходах и дворах: лужи и мокрые стены отражают дома, окна и фонари,
+## даже то, чего нет на экране (экранные отражения этого не умеют).
+func _build_probes() -> void:
+	var zones: Array = []
+	var x := -150.0
+	while x < 150.0:
+		zones.append([Vector3(x + 18.75, 9.0, 0.0), Vector3(39.0, 22.0, 15.0), Vector3(0, -7.0, 0)])
+		x += 37.5
+	for sgn in [1.0, -1.0]:
+		x = -150.0
+		while x < 150.0:
+			zones.append([Vector3(x + 25.0, 12.0, -sgn * 35.0), Vector3(51.0, 28.0, 21.0), Vector3(0, -9.0, 0)])
+			x += 50.0
+	for z in zones:
+		var p := ReflectionProbe.new()
+		p.position = z[0]
+		p.size = z[1]
+		p.origin_offset = z[2]
+		p.box_projection = true
+		p.enable_shadows = true
+		p.update_mode = ReflectionProbe.UPDATE_ONCE
+		p.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		p.blend_distance = 3.0
+		p.max_distance = 400.0
+		p.mesh_lod_threshold = 2.0
+		add_child(p)
+	stats["probes"] = zones.size()
 
 
 func build(preset: Dictionary) -> void:
@@ -102,6 +148,8 @@ func build(preset: Dictionary) -> void:
 	_build_chimneys()
 	_build_cables()
 	_build_windows()
+	if preset.get("probes", true):
+		_build_probes()
 	_build_decals(preset.get("decals", 1.0))
 	_build_lights(preset.get("lights", 120), preset.get("light_shadows", 8))
 	print("city: деталей %d в %d мультимешах, предметов %d, света %d, наклеек %d, окон %d, нет ассетов: %d %s" % [
@@ -221,6 +269,11 @@ func _box_material(name: String) -> Material:
 	if WET.has(name):
 		_materials[name] = _wet_material(name)
 		return _materials[name]
+	if name == "far":
+		var fm := ShaderMaterial.new()
+		fm.shader = preload("res://shaders/far_building.gdshader")
+		_materials[name] = fm
+		return fm
 	if name == "rail" or name == "groove":
 		var rm := StandardMaterial3D.new()
 		rm.albedo_color = Color(0.62, 0.6, 0.58) if name == "rail" else Color(0.03, 0.03, 0.03)
@@ -301,11 +354,38 @@ func _build_lights(limit: int, shadows: int) -> void:
 		o.light_energy = l[6]
 		o.omni_range = l[7]
 		o.omni_attenuation = 1.2
-		o.shadow_enabled = l[8] == 1 and n < shadows
+		o.shadow_enabled = false
+		o.shadow_bias = 0.05
+		o.shadow_normal_bias = 1.5
+		o.shadow_blur = 1.2
 		o.light_volumetric_fog_energy = 1.5
+		o.distance_fade_enabled = true
+		o.distance_fade_begin = 110.0
+		o.distance_fade_length = 30.0
+		o.distance_fade_shadow = 45.0
 		add_child(o)
+		if l[8] == 1:
+			_shadow_lights.append(o)
 		n += 1
 	stats.lights = n
+	_max_shadows = shadows
+
+
+## Тени от фонарей: из всех фонарей с тенями включаем их у N ближайших к камере, что впереди или рядом.
+## Выбор зависит только от положения камеры на маршруте, поэтому одинаков в каждом прогоне.
+func update_shadows(cam: Transform3D) -> void:
+	if _max_shadows <= 0 or _shadow_lights.is_empty():
+		return
+	var fwd := -cam.basis.z
+	var scored: Array = []
+	for o: OmniLight3D in _shadow_lights:
+		var d := o.position - cam.origin
+		var dist := d.length()
+		var ahead := d.dot(fwd) / maxf(dist, 0.01)
+		scored.append([dist * (1.6 - ahead * 0.6), o])
+	scored.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for i in scored.size():
+		(scored[i][1] as OmniLight3D).shadow_enabled = i < _max_shadows
 
 
 func _build_chimneys() -> void:

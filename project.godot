@@ -19,6 +19,9 @@ window/stretch/mode="disabled"
 
 [rendering]
 
+reflections/reflection_atlas/reflection_size=512
+reflections/reflection_atlas/reflection_count=64
+
 limits/cluster_builder/max_clustered_elements=4096
 
 renderer/rendering_method="forward_plus"

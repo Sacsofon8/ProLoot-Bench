@@ -259,7 +259,7 @@ def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
             L.prop(lamp, x + ox, y + oy, lz, r)
             lx, ly = rot2(0.0, -0.5, r)
             L.light(x + lx, y + ly, lz - 0.25, COOL if lamp == "industrial_wall_lamp" else (1.0, 0.78, 0.5),
-                    1.8, 9.0, False)
+                    1.8, 9.0, True)
             L.decal("rust", *rot2_add(x, y, 0.0, 0.0, r), lz - 1.0, r, 0.5, 1.6, 0.4, True)
         roll = rng.random()
         if roll < 0.45:
@@ -304,7 +304,7 @@ def decorate(L, s, rng, street_lamps=True, lit=0.22, gz=0.0):
             ox, oy = rot2(0.0, -0.02 if lamp == "industrial_wall_lamp" else -0.07, r)
             L.prop(lamp, x + ox, y + oy, 3.3, r)
             lx, ly = rot2(0.0, -0.6, r)
-            L.light(x + lx, y + ly, 3.0, (1.0, 0.8, 0.55) if i % 2 else COOL, 2.4, 12.0, False)
+            L.light(x + lx, y + ly, 3.0, (1.0, 0.8, 0.55) if i % 2 else COOL, 2.4, 12.0, True)
     # Свет в окнах: тёплые конторы и холодные цеха, часть окон тёмная
     for (x, y, z, r) in s["win"]:
         if rng.random() < lit:
@@ -480,6 +480,35 @@ def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
             L.decal("mud", rng.uniform(g0, g1), rng.uniform(FRONT, y_back1), 0.0, rng.uniform(0, 360), 2.5, 2.0, 0.6, False)
 
 
+def far_city(L, rng):
+    """Дальний город: простые объёмы цехов и жилых домов с огнями окон и трубы. В дымке они читаются силуэтами
+    слоями, поэтому за кварталом не пустота, а продолжение промзоны."""
+    def lot(x0, x1, y0, y1, hmin, hmax):
+        x = x0
+        while x < x1:
+            w = rng.uniform(18, 60)
+            d = rng.uniform(16, 40)
+            y = rng.uniform(y0, y1 - d)
+            h = rng.uniform(hmin, hmax)
+            L.box("far", x, y, 0.0, x + w, y + d, h)
+            x += w + rng.uniform(4, 25)
+    for band in range(3):
+        y0 = 135 + band * 110
+        lot(-520, 620, y0, y0 + 90, 10 + band * 4, 30 + band * 8)
+        lot(-520, 620, -y0 - 90, -y0, 10 + band * 4, 30 + band * 8)
+    for band in range(3):
+        x0 = 225 + band * 120
+        x = x0
+        y = -130.0
+        while y < 130.0:
+            d = rng.uniform(18, 50)
+            L.box("far", x + rng.uniform(0, 30), y, 0.0, x + rng.uniform(40, 90), y + d, rng.uniform(12, 36 + band * 10))
+            y += d + rng.uniform(5, 20)
+        L.box("far", -x0 - rng.uniform(40, 90), -120, 0.0, -x0, 120, rng.uniform(14, 30))
+    for (x, y, h) in ((330, 60, 70), (420, -90, 55), (520, 160, 80), (260, 210, 50), (-300, 230, 60), (600, 20, 90)):
+        L.chimneys.append([x, y, 3.0, 1.8, h])
+
+
 def city(seed=11):
     rng = random.Random(seed)
     L = Layout()
@@ -570,6 +599,7 @@ def city(seed=11):
         L.prop("water_manhole_cover", rng.uniform(X0, X1), rng.uniform(-2.5, 2.5), 0.01, 0)
 
     environment(L, rng, y_back1, y_row2, north_gaps, south_gaps)
+    far_city(L, rng)
 
     # Маршрут камеры: проезд, поворот во двор, двор, обратно на улицу, к котельной и вверх вдоль трубы
     pts = [(-138, 0.5, 1.7, -110, 0.0, 2.0), (-110, -1.2, 1.8, -80, 0.5, 2.2), (-80, 1.0, 2.0, -62, 6.0, 2.4),

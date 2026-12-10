@@ -171,7 +171,13 @@ func _setup_window() -> void:
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.mesh_lod_threshold = preset.lod_threshold
 	RenderingServer.directional_shadow_atlas_set_size(preset.shadow_size, true)
-	vp.positional_shadow_atlas_size = preset.shadow_size / 2
+	vp.positional_shadow_atlas_size = preset.shadow_size
+	vp.positional_shadow_atlas_16_bits = false
+	# 4 крупных слота для ближних фонарей, остальные мельче: до 100 теней от фонарей одновременно
+	vp.positional_shadow_atlas_quad_0 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_4
+	vp.positional_shadow_atlas_quad_1 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_16
+	vp.positional_shadow_atlas_quad_2 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_16
+	vp.positional_shadow_atlas_quad_3 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_64
 
 
 func _setup_environment() -> void:
@@ -200,26 +206,36 @@ func _setup_environment() -> void:
 	env.ssao_intensity = 2.0
 	env.ssil_enabled = preset.ssil
 	env.ssr_enabled = preset.ssr
-	env.ssr_max_steps = 128
-	env.ssr_fade_in = 0.05
-	env.ssr_fade_out = 1.5
+	env.ssr_max_steps = preset.get("ssr_steps", 128)
+	env.ssr_fade_in = 0.04
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.3
 	env.sdfgi_enabled = preset.sdfgi
 	env.sdfgi_cascades = 6
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_energy = 1.2
+	# Влажная дымка: объёмный туман рядом (ореолы фонарей, лучи в проходах) и воздушная перспектива вдали —
+	# дальние корпуса и трубы растворяются в цвете неба у горизонта
 	env.volumetric_fog_enabled = preset.volumetric_fog
-	env.volumetric_fog_density = 0.008
-	env.volumetric_fog_albedo = Color(0.8, 0.82, 0.86)
-	env.volumetric_fog_length = 160.0
-	env.volumetric_fog_anisotropy = 0.6
-	env.volumetric_fog_ambient_inject = 0.15
-	env.volumetric_fog_sky_affect = 0.4
+	env.volumetric_fog_density = 0.014
+	env.volumetric_fog_albedo = Color(0.78, 0.8, 0.88)
+	env.volumetric_fog_emission = Color(0.012, 0.012, 0.02)
+	env.volumetric_fog_length = 260.0
+	env.volumetric_fog_detail_spread = 1.6
+	env.volumetric_fog_anisotropy = 0.55
+	env.volumetric_fog_ambient_inject = 0.35
+	env.volumetric_fog_sky_affect = 0.6
+	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.2, 0.2, 0.28)
-	env.fog_density = 0.0012
-	env.fog_sky_affect = 0.15
-	env.fog_height = 6.0
-	env.fog_height_density = 0.02
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.36, 0.3, 0.42)
+	env.fog_light_energy = 1.0
+	env.fog_sun_scatter = 0.35
+	env.fog_density = 0.0035
+	env.fog_aerial_perspective = 0.75
+	env.fog_sky_affect = 0.35
+	env.fog_height = 14.0
+	env.fog_height_density = 0.05
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.08
 	env.adjustment_contrast = 1.06
@@ -258,13 +274,13 @@ func _setup_sun() -> void:
 	add_child(sun)
 	sun.look_at_from_position(Vector3.ZERO, -dir_to_light, Vector3.UP)
 	sun.light_color = Color(0.62, 0.68, 0.9)
-	sun.light_energy = 0.35
+	sun.light_energy = 0.8
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 300.0
 	sun.light_volumetric_fog_energy = 0.2
-	sun.shadow_blur = 2.5
-	sun.light_angular_distance = 6.0
+	sun.shadow_blur = 1.5
+	sun.light_angular_distance = 3.0
 
 
 func _setup_overlay() -> void:
@@ -301,6 +317,8 @@ func _process(_delta: float) -> void:
 	else:
 		t = clampf((elapsed - WARMUP_SEC) / opts.duration, 0.0, 1.0)
 	_place_camera(t)
+	if frame % 4 == 0:
+		city.update_shadows(cam.global_transform)
 	# Ветер зависит от времени прогона: в режиме кадров — от номера кадра, иначе от часов
 	fx.update(float(frame) / 60.0 if opts.frames > 0 else elapsed)
 
