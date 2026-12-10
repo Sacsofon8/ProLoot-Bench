@@ -1,6 +1,6 @@
 """Скачивает ассеты CC0 с Poly Haven по assets/manifest.json в assets/polyhaven/.
 
-Запуск: python tools/fetch_assets.py [папка_назначения]
+Запуск: python tools/fetch_assets.py [папка_назначения] [manifest.json]
 Уже скачанные файлы пропускаются, поэтому повторный запуск дешёвый.
 """
 import json
@@ -33,7 +33,8 @@ def download(url, path):
 
 
 def main():
-    with open(os.path.join(ROOT, "assets", "manifest.json"), encoding="utf-8") as f:
+    manifest = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "assets", "manifest.json")
+    with open(manifest, encoding="utf-8") as f:
         m = json.load(f)
     jobs = []
     for name, res in m["models"].items():
@@ -46,7 +47,8 @@ def main():
             jobs.append((inc["url"], os.path.join(base, *rel.split("/"))))
     for name, res in m["textures"].items():
         f = api("files/" + name)
-        for kind, fmt in m["texture_maps"].items():
+        maps = dict(m["texture_maps"], **m.get("texture_maps_extra", {}).get(name, {}))
+        for kind, fmt in maps.items():
             if kind in f and res in f[kind] and fmt in f[kind][res]:
                 url = f[kind][res][fmt]["url"]
                 jobs.append((url, os.path.join(DEST, "textures", name, os.path.basename(url))))

@@ -25,7 +25,49 @@
     "industrial_wall_lamp": "2k",
     "metal_jerrycan": "2k",
     "industrial_pastic_container": "2k",
-    "worn_metal_rack": "2k"
+    "worn_metal_rack": "2k",
+    "large_iron_gate": "2k",
+    "rollershutter_window_02": "2k",
+    "rollershutter_window_03": "2k",
+    "barrel_stove": "2k",
+    "Barrel_02": "2k",
+    "wooden_crate_02": "2k",
+    "plastic_crate_02": "2k",
+    "plastic_crate_03": "2k",
+    "old_military_crate": "2k",
+    "wooden_military_crate": "2k",
+    "hand_truck": "2k",
+    "industrial_storage_cart": "2k",
+    "ladder_sectioned_01": "2k",
+    "wooden_ladder": "2k",
+    "steel_frame_shelves_01": "2k",
+    "metal_trash_can": "2k",
+    "utility_box_02": "2k",
+    "rusted_wheel_rim_01": "2k",
+    "rusted_wheel_rim_02": "2k",
+    "can_rusted": "2k",
+    "compost_bag_02": "2k",
+    "plastic_jerrycan": "2k",
+    "metal_jerrycan_green": "2k",
+    "caged_hanging_light": "2k",
+    "industrial_caged_sconce": "2k",
+    "mounted_fluorescent_lights": "2k",
+    "security_camera_02": "2k",
+    "concrete_road_barrier_02": "2k",
+    "fire_hydrant": "2k",
+    "shrub_01": "2k",
+    "shrub_02": "2k",
+    "shrub_03": "2k",
+    "shrub_04": "2k",
+    "nettle_plant": "2k",
+    "weed_plant_02": "2k",
+    "grass_medium_01": "2k",
+    "grass_medium_02": "2k",
+    "dandelion_01": "2k",
+    "moss_01": "2k",
+    "tree_small_02": "2k",
+    "dead_tree_trunk": "2k",
+    "modular_airduct_circular_01": "2k"
   },
   "textures": {
     "worn_asphalt": "4k",
@@ -34,7 +76,8 @@
     "dirty_concrete": "4k",
     "rough_concrete": "4k",
     "cobblestone_floor_08": "4k",
-    "red_brick": "4k"
+    "red_brick": "4k",
+    "brick_pavement": "4k"
   },
   "texture_maps": {
     "Diffuse": "jpg",
@@ -42,7 +85,23 @@
     "arm": "jpg"
   },
   "hdris": {
-    "modern_evening_street": "4k",
     "twilight_sunset": "4k"
+  },
+  "texture_maps_extra": {
+    "cobblestone_floor_08": {
+      "Displacement": "png"
+    },
+    "gravel_concrete": {
+      "Displacement": "png"
+    },
+    "concrete_pavement": {
+      "Displacement": "png"
+    },
+    "dirty_concrete": {
+      "Displacement": "png"
+    },
+    "brick_pavement": {
+      "Displacement": "png"
+    }
   }
 }
