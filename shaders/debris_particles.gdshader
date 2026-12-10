@@ -18,7 +18,6 @@ uniform float leaf_size = 0.12;
 uniform float paper_size = 0.32;
 global uniform vec4 plb_wind;
 
-const float PI = 3.14159265;
 
 float hash(uint x) {
 	x ^= x >> 16u; x *= 0x7feb352du;
