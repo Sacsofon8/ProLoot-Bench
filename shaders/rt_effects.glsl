@@ -13,6 +13,11 @@ layout(set = 0, binding = 3) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 4, std430) restrict readonly buffer Albedo {
 	vec4 albedo[];
 };
+// Фонари для освещения точек, куда попал отражённый луч: по две vec4 на источник
+// (позиция и радиус; цвет и сила)
+layout(set = 0, binding = 6, std430) restrict readonly buffer Lights {
+	vec4 lights[];
+};
 layout(set = 0, binding = 5, std140) uniform Params {
 	mat4 inv_proj;       // клип (GL) → вид
 	mat4 cam;            // вид → мир
@@ -22,6 +27,7 @@ layout(set = 0, binding = 5, std140) uniform Params {
 	vec4 sky_horizon;
 	vec4 settings;       // x — радиус AO, y — лучей AO, z — сила отражений, w — номер кадра
 	vec4 size;           // ширина, высота, сила AO, дальность отражений
+	vec4 extra;          // x — число фонарей, y — лучей тени к фонарю в точке отражения
 } p;
 
 uint hash(uint x) {
@@ -114,11 +120,45 @@ void main() {
 		if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
 			float t = rayQueryGetIntersectionTEXT(q, true);
 			int id = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
-			vec3 a = albedo[id].rgb;
+			vec4 a = albedo[id];
 			vec3 hp = o + r * t;
-			float lit = occluded(hp - r * 0.05, p.sun_dir.xyz, 300.0) ? 0.0 : 1.0;
-			refl = a * (sky(vec3(0, 1, 0)) * 0.6 + p.sun_color.rgb * p.sun_dir.w * lit * 0.5);
-			refl = mix(refl, p.sky_horizon.rgb, clamp(t / p.size.w, 0.0, 1.0) * 0.6);
+			vec3 hn = -r;   // нормаль в точке попадания неизвестна — считаем поверхность обращённой к лучу
+			// небо и слабый свет неба сверху
+			vec3 lit = a.rgb * (sky(vec3(0, 1, 0)) * 0.5 + p.sun_color.rgb * p.sun_dir.w * 0.15);
+			// фонари: затухание по радиусу; тень трассируем к самому яркому из ближайших
+			int nl = int(p.extra.x);
+			float best = 0.0;
+			vec3 best_dir = vec3(0.0);
+			float best_dist = 0.0;
+			vec3 best_c = vec3(0.0);
+			for (int i = 0; i < nl; i++) {
+				vec4 lp = lights[i * 2];
+				vec3 d = lp.xyz - hp;
+				float dist = length(d);
+				if (dist > lp.w) {
+					continue;
+				}
+				vec4 lc = lights[i * 2 + 1];
+				float att = pow(max(1.0 - dist / lp.w, 0.0), 2.0) / (1.0 + dist * dist * 0.05);
+				vec3 c = lc.rgb * lc.w * att * max(dot(hn, d / dist), 0.25);
+				float lum = dot(c, vec3(0.3, 0.6, 0.1));
+				if (lum > best) {
+					best = lum;
+					best_dir = d / dist;
+					best_dist = dist;
+					best_c = c;
+				}
+				lit += a.rgb * c;
+			}
+			if (best > 0.0 && p.extra.y > 0.0) {
+				vec3 jit = (vec3(rnd(seed), rnd(seed), rnd(seed)) - 0.5) * 0.25;
+				if (occluded(hp + hn * 0.05, normalize(best_dir * best_dist + jit), best_dist - 0.2)) {
+					lit -= a.rgb * best_c * 0.85;
+				}
+			}
+			// светящиеся окна и лампы: a.w — сила свечения
+			lit += a.rgb * a.w;
+			refl = mix(lit, p.sky_horizon.rgb * 0.4, clamp(t / p.size.w, 0.0, 1.0) * 0.5);
 		} else {
 			refl = sky(r);
 		}

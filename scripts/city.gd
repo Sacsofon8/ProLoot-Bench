@@ -357,7 +357,8 @@ func _build_lights(limit: int, shadows: int) -> void:
 		o.shadow_enabled = false
 		o.shadow_bias = 0.05
 		o.shadow_normal_bias = 1.5
-		o.shadow_blur = 1.2
+		o.shadow_blur = 2.0
+		o.light_size = 0.18   # размер плафона: мягкие края тени, чем дальше от предмета, тем размытее
 		o.light_volumetric_fog_energy = 1.5
 		o.distance_fade_enabled = true
 		o.distance_fade_begin = 110.0
@@ -369,6 +370,17 @@ func _build_lights(limit: int, shadows: int) -> void:
 		n += 1
 	stats.lights = n
 	_max_shadows = shadows
+
+
+## Фонари для трассировки лучей: позиция, радиус, цвет, сила
+func rt_lights() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for o in get_children():
+		if o is OmniLight3D:
+			var l := o as OmniLight3D
+			out.append_array([l.position.x, l.position.y, l.position.z, l.omni_range,
+				l.light_color.r, l.light_color.g, l.light_color.b, l.light_energy])
+	return out
 
 
 ## Тени от фонарей: из всех фонарей с тенями включаем их у N ближайших к камере, что впереди или рядом.
@@ -603,7 +615,12 @@ func _rt_index(mesh: Mesh, override: Material, index: Dictionary, meshes: Array)
 			for j in si:
 				idx.append(base + j)
 	var mat: Material = override if override != null else (mesh.surface_get_material(0) if mesh.get_surface_count() > 0 else null)
-	meshes.append({"v": v, "i": idx, "albedo": _rt_albedo(mat)})
+	var emission := 0.0
+	var alb := _rt_albedo(mat)
+	if mat is BaseMaterial3D and (mat as BaseMaterial3D).shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+		alb = Color(1.0, 0.72, 0.45)   # освещённые окна
+		emission = 2.0
+	meshes.append({"v": v, "i": idx, "albedo": alb, "emission": emission})
 	index[key] = meshes.size() - 1
 	return meshes.size() - 1
 

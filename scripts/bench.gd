@@ -256,6 +256,7 @@ func _setup_rt() -> void:
 	var sc: Array = city.rt_scene()
 	rt.set_scene(sc[0], sc[1])
 	rt.ao_rays = preset.get("rt_rays", 2)
+	rt.light_data = city.rt_lights()
 	rt.sun_dir = sun.global_transform.basis.z
 	rt.sun_energy = sun.light_energy
 	rt.sun_color = sun.light_color
@@ -281,8 +282,8 @@ func _setup_sun() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 300.0
 	sun.light_volumetric_fog_energy = 0.2
-	sun.shadow_blur = 1.5
-	sun.light_angular_distance = 3.0
+	sun.shadow_blur = 3.0
+	sun.light_angular_distance = 9.0
 
 
 func _setup_overlay() -> void:
@@ -341,8 +342,10 @@ func _process(_delta: float) -> void:
 	if overlay != null and elapsed - overlay_t >= 0.25:
 		var fps := window_frames / maxf(0.001, elapsed - overlay_t)
 		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1073741824.0
-		overlay.text = "ProLoot Bench · %s\n%.0f FPS   %.1f мс\n%s\nВидеопамять: %.1f ГБ\nОбъектов в кадре: %d" % [
-			RenderingServer.get_current_rendering_driver_name(), fps, 1000.0 / maxf(fps, 0.001),
+		var rt_on: bool = rt != null and rt.supported
+		overlay.text = "ProLoot Bench · %s%s\n%.0f FPS   %.1f мс\n%s\nВидеопамять: %.1f ГБ\nОбъектов в кадре: %d" % [
+			RenderingServer.get_current_rendering_driver_name(), " · трассировка лучей" if rt_on else "",
+			fps, 1000.0 / maxf(fps, 0.001),
 			RenderingServer.get_video_adapter_name(), vram,
 			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)]
 		overlay_t = elapsed

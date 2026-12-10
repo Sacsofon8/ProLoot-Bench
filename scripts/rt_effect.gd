@@ -13,9 +13,11 @@ var reflections := 1.0
 var reflection_distance := 220.0
 var sun_dir := Vector3(0.3, 0.2, 0.9)
 var sun_energy := 1.6
-var sun_color := Color(1.0, 0.62, 0.38)
-var sky_zenith := Color(0.18, 0.24, 0.42)
-var sky_horizon := Color(0.95, 0.62, 0.42)
+var sun_color := Color(0.62, 0.68, 0.9)
+var sky_zenith := Color(0.035, 0.06, 0.13)
+var sky_horizon := Color(0.55, 0.3, 0.28)
+var light_data := PackedFloat32Array()   # по 8 чисел на фонарь: позиция, радиус, цвет, сила
+var shadow_rays := 1
 
 var supported := false
 var status := "нет данных"
@@ -31,6 +33,7 @@ var _sampler: RID
 var _tlas: RID
 var _albedo_buf: RID
 var _params_buf: RID
+var _lights_buf: RID
 var _owned: Array[RID] = []
 var _frame := 0
 
@@ -89,7 +92,7 @@ func _build() -> void:
 		var verts: PackedVector3Array = m.v
 		var idx: PackedInt32Array = m.i
 		var c: Color = m.albedo
-		albedo.append_array([c.r, c.g, c.b, 1.0])
+		albedo.append_array([c.r, c.g, c.b, float(m.get("emission", 0.0))])
 		if verts.is_empty() or idx.size() < 3:
 			blas_list.append(RID())
 			continue
@@ -130,7 +133,10 @@ func _build() -> void:
 	_owned.append(_tlas)
 	_albedo_buf = _rd.storage_buffer_create(albedo.size() * 4, albedo.to_byte_array())
 	_params_buf = _rd.uniform_buffer_create(256)
-	_owned.append_array([_albedo_buf, _params_buf])
+	if light_data.is_empty():
+		light_data = PackedFloat32Array([0, -1000, 0, 0.1, 0, 0, 0, 0])
+	_lights_buf = _rd.storage_buffer_create(light_data.size() * 4, light_data.to_byte_array())
+	_owned.append_array([_albedo_buf, _params_buf, _lights_buf])
 	instance_count = inst_list.size()
 	status = "сетки %d, экземпляры %d" % [_meshes.size(), inst_list.size()]
 	_meshes.clear()
@@ -168,6 +174,7 @@ func _render_callback(type: int, data: RenderData) -> void:
 	p.append_array([sky_horizon.r, sky_horizon.g, sky_horizon.b, 1.0])
 	p.append_array([ao_radius, float(ao_rays), reflections, float(_frame % 4096)])
 	p.append_array([float(size.x), float(size.y), ao_strength, reflection_distance])
+	p.append_array([float(light_data.size() / 8), float(shadow_rays), 0.0, 0.0])
 	_rd.buffer_update(_params_buf, 0, p.size() * 4, p.to_byte_array())
 
 	for view in buffers.get_view_count():
@@ -181,6 +188,7 @@ func _render_callback(type: int, data: RenderData) -> void:
 		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, 3, [_tlas]))
 		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 4, [_albedo_buf]))
 		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, 5, [_params_buf]))
+		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 6, [_lights_buf]))
 		var uset := UniformSetCacheRD.get_cache(_shader, 0, u)
 		var cl := _rd.compute_list_begin()
 		_rd.compute_list_bind_compute_pipeline(cl, _pipeline)

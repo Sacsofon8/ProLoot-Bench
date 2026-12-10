@@ -114,7 +114,8 @@ func _settings_panel() -> Control:
 	_field(v, "Графический API", api_box)
 
 	rt_box = CheckBox.new()
-	rt_box.text = "Трассировка лучей (только Vulkan)"
+	rt_box.text = "Трассировка лучей (Vulkan, RTX 20+ / RX 6000+ / Arc)"
+	rt_box.toggled.connect(_on_rt)
 	_field(v, "Лучи", rt_box)
 
 	var ph := HBoxContainer.new()
@@ -222,10 +223,17 @@ func _on_preset(i: int) -> void:
 
 
 func _on_api(i: int) -> void:
-	var vk := apis[i] == "vulkan"
-	rt_box.disabled = not vk
-	if not vk:
-		rt_box.button_pressed = false
+	# Трассировка работает только на Vulkan: при другом API галочка снимается
+	if apis[i] != "vulkan" and rt_box.button_pressed:
+		rt_box.set_pressed_no_signal(false)
+
+
+func _on_rt(on: bool) -> void:
+	# Включили лучи — переключаемся на Vulkan
+	if on and apis[api_box.selected] != "vulkan":
+		var vk := apis.find("vulkan")
+		if vk >= 0:
+			api_box.select(vk)
 
 
 func _start() -> void:
