@@ -51,6 +51,10 @@ var shot_done := false
 var finished := false
 var overlay_t := 0.0
 var window_frames := 0
+## Прогрев шейдеров до замера: камера проходит весь маршрут по точкам, чтобы все материалы и конвейеры
+## собрались заранее. Особенно важно для DirectX 12, где сборка конвейера на лету даёт сильные рывки.
+const PREWARM_FRAMES := 48
+var prewarm_left := 0
 
 
 func _ready() -> void:
@@ -96,6 +100,8 @@ func _ready() -> void:
 	if opts.overlay:
 		_setup_overlay()
 	Engine.max_fps = 0
+	if opts.frames == 0 and opts.at < 0.0:
+		prewarm_left = PREWARM_FRAMES
 	start_us = Time.get_ticks_usec()
 	last_us = start_us
 	print("bench: ready, preset=%s driver=%s adapter=%s" % [opts.preset, RenderingServer.get_current_rendering_driver_name(), RenderingServer.get_video_adapter_name()])
@@ -324,6 +330,19 @@ func _setup_overlay() -> void:
 
 func _process(_delta: float) -> void:
 	if finished:
+		return
+	if prewarm_left > 0:
+		var k := PREWARM_FRAMES - prewarm_left
+		_place_camera(float(k) / float(PREWARM_FRAMES - 1))
+		city.update_shadows(cam.global_transform)
+		fx.update(0.0)
+		if overlay != null:
+			overlay.text = "ProLoot Bench\nПодготовка шейдеров… %d%%" % int(100.0 * k / PREWARM_FRAMES)
+		prewarm_left -= 1
+		if prewarm_left == 0:
+			start_us = Time.get_ticks_usec()
+			last_us = start_us
+			overlay_t = 0.0
 		return
 	var now := Time.get_ticks_usec()
 	var dt_ms := (now - last_us) / 1000.0

@@ -1,10 +1,12 @@
 extends CompositorEffect
-## Трассировка лучей на Vulkan: RTAO и отражения через ray query.
+## Трассировка лучей на Vulkan: RTAO и отражения конвейером ray tracing (raygen / miss / closest hit).
+## В Godot 4.7 у RenderingDevice включён только конвейер: ray query в вычислительных шейдерах недоступен
+## (SUPPORTS_RAY_QUERY всегда false), поэтому трассировка идёт через raytracing_list.
 ##
 ## Геометрия города (сетки и все экземпляры) передаётся из city.gd методом set_scene();
 ## ускоряющие структуры (BLAS на каждую сетку, общий TLAS) строятся на потоке отрисовки при первом кадре.
 
-const SHADER := "res://shaders/rt_effects.glsl"
+const SHADER := "res://shaders/rt_pipeline.glsl"
 
 var ao_radius := 2.5
 var ao_rays := 2
@@ -31,6 +33,8 @@ var _rd: RenderingDevice
 var _built := false
 var _shader: RID
 var _pipeline: RID
+var _hit_sbt: RID
+var _hit_range := 0
 var _sampler: RID
 var _tlas: RID
 var _albedo_buf: RID
@@ -51,8 +55,8 @@ func _init() -> void:
 		status = "нет RenderingDevice (режим совместимости)"
 	elif driver != "vulkan":
 		status = "API %s — лучи работают только на Vulkan" % driver
-	elif not rd.has_feature(RenderingDevice.SUPPORTS_RAY_QUERY):
-		status = "видеокарта или драйвер Vulkan без ray query (%s)" % RenderingServer.get_video_adapter_name()
+	elif not rd.has_feature(RenderingDevice.SUPPORTS_RAYTRACING_PIPELINE):
+		status = "видеокарта или драйвер Vulkan без ray tracing (%s)" % RenderingServer.get_video_adapter_name()
 	else:
 		supported = true
 		status = "включены"
@@ -82,14 +86,36 @@ func _build() -> void:
 		supported = false
 		return
 	var spirv := sf.get_spirv()
-	if spirv.compile_error_compute != "":
-		status = "ошибка шейдера: " + spirv.compile_error_compute
-		push_error(status)
+	for stage in [RenderingDevice.SHADER_STAGE_RAYGEN, RenderingDevice.SHADER_STAGE_MISS, RenderingDevice.SHADER_STAGE_CLOSEST_HIT]:
+		var err := spirv.get_stage_compile_error(stage)
+		if err != "":
+			status = "ошибка шейдера: " + err
+			push_error(status)
+			supported = false
+			return
+	_shader = _rd.shader_create_from_spirv(spirv)
+	if not _shader.is_valid():
+		status = "шейдер лучей не создан"
 		supported = false
 		return
-	_shader = _rd.shader_create_from_spirv(spirv)
-	_pipeline = _rd.compute_pipeline_create(_shader)
-	_owned.append_array([_shader, _pipeline])
+	# Один шейдер со всеми стадиями: конвейер сам берёт нужную стадию
+	var ps := RDPipelineShader.new()
+	ps.shader = _shader
+	var hg := RDHitGroup.new()
+	hg.closest_hit_shader = ps
+	var raygen: Array[RDPipelineShader] = [ps]
+	var miss: Array[RDPipelineShader] = [ps]
+	var groups: Array[RDHitGroup] = [hg]
+	_pipeline = _rd.raytracing_pipeline_create(raygen, miss, groups, 1)
+	if not _pipeline.is_valid():
+		status = "конвейер лучей не создан"
+		supported = false
+		return
+	# Таблица попаданий: у всех сеток одна геометрия и одна группа попадания
+	_hit_sbt = _rd.hit_sbt_create(_pipeline, 1)
+	_hit_range = _rd.hit_sbt_range_alloc(_hit_sbt, 1)
+	_rd.hit_sbt_range_update(_hit_sbt, _hit_range, 0, PackedInt32Array([0]))
+	_owned.append_array([_hit_sbt, _pipeline, _shader])
 	var ss := RDSamplerState.new()
 	ss.min_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
 	ss.mag_filter = RenderingDevice.SAMPLER_FILTER_NEAREST
@@ -133,7 +159,7 @@ func _build() -> void:
 		ai.transform = e[1]
 		ai.id = e[0]
 		ai.mask = 0xFF
-		ai.hit_sbt_range = 0
+		ai.hit_sbt_range = _hit_range
 		ai.flags = RenderingDevice.ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT
 		ai.blas = b
 		inst_list.append(ai)
@@ -204,11 +230,11 @@ func _render_callback(type: int, data: RenderData) -> void:
 		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, 5, [_params_buf]))
 		u.append(_uniform(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 6, [_lights_buf]))
 		var uset := UniformSetCacheRD.get_cache(_shader, 0, u)
-		var cl := _rd.compute_list_begin()
-		_rd.compute_list_bind_compute_pipeline(cl, _pipeline)
-		_rd.compute_list_bind_uniform_set(cl, uset, 0)
-		_rd.compute_list_dispatch(cl, (size.x + 7) / 8, (size.y + 7) / 8, 1)
-		_rd.compute_list_end()
+		var rl := _rd.raytracing_list_begin()
+		_rd.raytracing_list_bind_raytracing_pipeline(rl, _pipeline)
+		_rd.raytracing_list_bind_uniform_set(rl, uset, 0)
+		_rd.raytracing_list_trace_rays(rl, 0, _hit_sbt, size.x, size.y, 1)
+		_rd.raytracing_list_end()
 
 
 static func _uniform(t: int, binding: int, ids: Array) -> RDUniform:

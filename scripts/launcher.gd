@@ -102,7 +102,8 @@ func _settings_panel() -> Control:
 	api_box = OptionButton.new()
 	match OS.get_name():
 		"Windows":
-			apis = ["d3d12", "vulkan"]
+			# Vulkan по умолчанию: в Godot 4.7 он быстрее и стабильнее DirectX 12, и только на нём есть лучи
+			apis = ["vulkan", "d3d12"]
 		"macOS":
 			apis = ["metal", "vulkan"]
 		_:

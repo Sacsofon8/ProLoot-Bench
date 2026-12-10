@@ -497,8 +497,23 @@ func update_shadows(cam: Transform3D) -> void:
 		var ahead := d.dot(fwd) / maxf(dist, 0.01)
 		scored.append([dist * (1.6 - ahead * 0.6), o])
 	scored.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	# С запасом: фонарь, у которого тень уже есть, теряет её, только уйдя заметно дальше границы.
+	# Без этого соседние по рангу фонари переключались каждые несколько кадров — тени и свет моргали.
+	var keep_rank := int(_max_shadows * 1.35) + 2
+	var on := 0
 	for i in scored.size():
-		(scored[i][1] as OmniLight3D).shadow_enabled = i < _max_shadows
+		var o: OmniLight3D = scored[i][1]
+		if o.shadow_enabled and i < keep_rank and on < _max_shadows:
+			on += 1
+		else:
+			o.shadow_enabled = false
+	for i in scored.size():
+		if on >= _max_shadows:
+			break
+		var o: OmniLight3D = scored[i][1]
+		if not o.shadow_enabled:
+			o.shadow_enabled = true
+			on += 1
 
 
 func _build_chimneys() -> void:

@@ -1,10 +1,9 @@
-#[compute]
+#[raygen]
 #version 460
-// ProLoot Bench: трассировка лучей через ray query (Vulkan).
+// ProLoot Bench: трассировка лучей конвейером Vulkan Ray Tracing (raygen / miss / closest hit).
 // Затенение окружающим светом (RTAO) и отражения поверх готового кадра, до прозрачных объектов и неба.
-#extension GL_EXT_ray_query : require
-
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+// Godot 4.7 даёт из ray tracing только конвейер: ray query в вычислительных шейдерах не включается.
+#extension GL_EXT_ray_tracing : require
 
 layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 0, binding = 1) uniform sampler2D depth_tex;
@@ -30,6 +29,13 @@ layout(set = 0, binding = 5, std140) uniform Params {
 	vec4 extra;          // x — число фонарей, y — лучей тени к фонарю в точке отражения
 } p;
 
+// Результат луча: расстояние до попадания (−1 — промах) и номер сетки
+struct Hit {
+	float t;
+	int id;
+};
+layout(location = 0) rayPayloadEXT Hit hit;
+
 uint hash(uint x) {
 	x ^= x >> 16; x *= 0x7feb352dU;
 	x ^= x >> 15; x *= 0x846ca68bU;
@@ -51,11 +57,11 @@ vec3 cosine_dir(vec3 n, inout uint s) {
 }
 
 bool occluded(vec3 o, vec3 d, float tmax) {
-	rayQueryEXT q;
-	rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFF, o, 0.02, d, tmax);
-	while (rayQueryProceedEXT(q)) {
-	}
-	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+	// первое попадание обрывает луч, шейдер попадания не нужен: промах сбросит t в −1
+	hit.t = 1.0;
+	traceRayEXT(tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT,
+			0xFF, 0, 1, 0, o, 0.02, d, tmax, 0);
+	return hit.t >= 0.0;
 }
 
 vec3 sky(vec3 d) {
@@ -64,7 +70,7 @@ vec3 sky(vec3 d) {
 }
 
 void main() {
-	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 px = ivec2(gl_LaunchIDEXT.xy);
 	ivec2 sz = ivec2(p.size.xy);
 	if (px.x >= sz.x || px.y >= sz.y) {
 		return;
@@ -112,14 +118,12 @@ void main() {
 		if (dot(r, n) < 0.0) {
 			r = reflect(r, n);
 		}
-		rayQueryEXT q;
-		rayQueryInitializeEXT(q, tlas, gl_RayFlagsOpaqueEXT, 0xFF, o, 0.02, r, p.size.w);
-		while (rayQueryProceedEXT(q)) {
-		}
+		hit.t = -1.0;
+		traceRayEXT(tlas, gl_RayFlagsOpaqueEXT, 0xFF, 0, 1, 0, o, 0.02, r, p.size.w, 0);
 		vec3 refl;
-		if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-			float t = rayQueryGetIntersectionTEXT(q, true);
-			int id = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+		if (hit.t >= 0.0) {
+			float t = hit.t;
+			int id = hit.id;
 			vec4 a = albedo[id];
 			vec3 hp = o + r * t;
 			vec3 hn = -r;   // нормаль в точке попадания неизвестна — считаем поверхность обращённой к лучу
@@ -168,4 +172,83 @@ void main() {
 		col.rgb = mix(col.rgb, refl, clamp(k, 0.0, 1.0));
 	}
 	imageStore(color_image, px, col);
+}
+
+#[miss]
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
+layout(set = 0, binding = 1) uniform sampler2D depth_tex;
+layout(set = 0, binding = 2) uniform sampler2D nr_tex;
+layout(set = 0, binding = 3) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 4, std430) restrict readonly buffer Albedo {
+	vec4 albedo[];
+};
+// Фонари для освещения точек, куда попал отражённый луч: по две vec4 на источник
+// (позиция и радиус; цвет и сила)
+layout(set = 0, binding = 6, std430) restrict readonly buffer Lights {
+	vec4 lights[];
+};
+layout(set = 0, binding = 5, std140) uniform Params {
+	mat4 inv_proj;       // клип (GL) → вид
+	mat4 cam;            // вид → мир
+	vec4 sun_dir;        // xyz — направление на солнце, w — сила
+	vec4 sun_color;
+	vec4 sky_zenith;
+	vec4 sky_horizon;
+	vec4 settings;       // x — радиус AO, y — лучей AO, z — сила отражений, w — номер кадра
+	vec4 size;           // ширина, высота, сила AO, дальность отражений
+	vec4 extra;          // x — число фонарей, y — лучей тени к фонарю в точке отражения
+} p;
+
+// Результат луча: расстояние до попадания (−1 — промах) и номер сетки
+struct Hit {
+	float t;
+	int id;
+};
+layout(location = 0) rayPayloadInEXT Hit hit;
+
+void main() {
+	hit.t = -1.0;
+}
+
+#[closest_hit]
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
+layout(set = 0, binding = 1) uniform sampler2D depth_tex;
+layout(set = 0, binding = 2) uniform sampler2D nr_tex;
+layout(set = 0, binding = 3) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 4, std430) restrict readonly buffer Albedo {
+	vec4 albedo[];
+};
+// Фонари для освещения точек, куда попал отражённый луч: по две vec4 на источник
+// (позиция и радиус; цвет и сила)
+layout(set = 0, binding = 6, std430) restrict readonly buffer Lights {
+	vec4 lights[];
+};
+layout(set = 0, binding = 5, std140) uniform Params {
+	mat4 inv_proj;       // клип (GL) → вид
+	mat4 cam;            // вид → мир
+	vec4 sun_dir;        // xyz — направление на солнце, w — сила
+	vec4 sun_color;
+	vec4 sky_zenith;
+	vec4 sky_horizon;
+	vec4 settings;       // x — радиус AO, y — лучей AO, z — сила отражений, w — номер кадра
+	vec4 size;           // ширина, высота, сила AO, дальность отражений
+	vec4 extra;          // x — число фонарей, y — лучей тени к фонарю в точке отражения
+} p;
+
+// Результат луча: расстояние до попадания (−1 — промах) и номер сетки
+struct Hit {
+	float t;
+	int id;
+};
+layout(location = 0) rayPayloadInEXT Hit hit;
+
+void main() {
+	hit.t = gl_HitTEXT;
+	hit.id = gl_InstanceCustomIndexEXT;
 }
