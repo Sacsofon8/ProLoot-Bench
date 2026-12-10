@@ -471,8 +471,11 @@ def environment(L, rng, y_back1, y_row2, north_gaps, south_gaps):
     # ремонт тротуара: блоки и ограждение
     for j in range(5):
         L.prop("concrete_road_barrier_02", 66 + j * 1.6, STREET_HALF - 0.45, 0.0, 0)
-    # проходы во двор: грязь и листья
+    # проходы во двор: лампы на стенах арки, грязь и листья
     for g0, g1 in north_gaps:
+        for ym in (FRONT + 5.0, FRONT + 13.0):
+            L.prop("industrial_caged_sconce", g0 + 0.07, ym, 3.1, 90)
+            L.light(g0 + 0.7, ym, 2.9, (1.0, 0.78, 0.5), 3.0, 11.0, True)
         for _ in range(5):
             L.decal("mud", rng.uniform(g0, g1), rng.uniform(FRONT, y_back1), 0.0, rng.uniform(0, 360), 2.5, 2.0, 0.6, False)
 
